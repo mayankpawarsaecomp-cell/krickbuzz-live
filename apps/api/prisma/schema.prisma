@@ -1,0 +1,125 @@
+// Prisma schema for Krikbuzz Live.
+//
+// How to read this file:
+// - A `model` becomes a table in PostgreSQL.
+// - A field marked with `@id` is the table's primary key (a unique row id).
+// - `@relation` wires two models together with a foreign key, like
+//   "each Ball belongs to exactly one Innings".
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// A person using the app. Fans watch and predict; admins run simulations.
+// Passwords are stored ONLY as bcrypt hashes, never in plain text.
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         Role     @default(FAN)
+  createdAt    DateTime @default(now())
+
+  predictions  Prediction[]
+  chatMessages ChatMessage[]
+}
+
+// `role` is limited to these two values at the database level.
+enum Role {
+  FAN
+  ADMIN
+}
+
+// A cricket match that fans can follow, e.g. India vs Australia.
+// `status` uses short strings the frontend already understands:
+// "upcoming", "live", "completed".
+model Match {
+  id        String   @id @default(uuid())
+  name      String
+  status    String   @default("upcoming")
+  createdAt DateTime @default(now())
+
+  innings      Innings[]
+  predictions  Prediction[]
+  chatMessages ChatMessage[]
+}
+
+// One side batting within a match. A T20 game has two innings.
+// `legalBalls` counts only fair deliveries (excluding wides/no-balls),
+// which is what decides when an over ends.
+model Innings {
+  id            String @id @default(uuid())
+  matchId       String
+  inningsNumber Int
+  runs          Int    @default(0)
+  wickets       Int    @default(0)
+  legalBalls    Int    @default(0)
+
+  match       Match        @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  balls       Ball[]
+  predictions Prediction[]
+
+  // Innings are numbered 1, 2, ... within a match — no duplicates.
+  @@unique([matchId, inningsNumber])
+  @@index([matchId])
+}
+
+// A single delivery. `seq` is a persistent, increasing counter per innings
+// (0, 1, 2, ...) used to resume feeds: "give me every ball after seq 57".
+// The unique constraint on (inningsId, seq) guarantees the ordering contract.
+model Ball {
+  id         String   @id @default(uuid())
+  inningsId  String
+  seq        Int
+  overNumber Int
+  ballNumber Int
+  runs       Int
+  wickets    Int      @default(0)
+  extras     String? // null, "wide", "noball", or "bye"
+  createdAt  DateTime @default(now())
+
+  innings Innings @relation(fields: [inningsId], references: [id], onDelete: Cascade)
+
+  @@unique([inningsId, seq])
+  @@index([inningsId, seq])
+  @@index([inningsId, overNumber])
+}
+
+// A fan's guess for a bucket of overs in one innings.
+// Kept in the schema now so later stages need no restructure.
+model Prediction {
+  id        String   @id @default(uuid())
+  userId    String
+  matchId   String
+  inningsId String
+  over      Int
+  bucket    String // "0-5", "6-10", or "11+"
+  runs      Int
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match   Match   @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  innings Innings @relation(fields: [inningsId], references: [id], onDelete: Cascade)
+
+  @@index([matchId])
+  @@index([userId])
+}
+
+// One chat message a fan sends while watching a match.
+model ChatMessage {
+  id        String   @id @default(uuid())
+  userId    String
+  matchId   String
+  text      String
+  createdAt DateTime @default(now())
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@index([matchId, createdAt])
+}
