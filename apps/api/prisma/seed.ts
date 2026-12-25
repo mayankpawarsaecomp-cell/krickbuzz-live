@@ -36,22 +36,22 @@ const demoBalls = [
 
 export async function seed() {
   const totalRuns = demoBalls.reduce((sum, b) => sum + b.runs + (b.extras === 'wide' ? 1 : 0), 0);
-  const totalWickets = demoBalls.reduce((sum, b) => sum + b.wickets, 0);
+  const totalWickets = demoBalls.reduce((sum, b) => sum + (b.wickets ?? 0), 0);
   const legalBalls = demoBalls.filter((b) => b.extras !== 'wide').length;
 
   // `upsert` means "create if missing, update if present" — so re-running
   // the seed never fails on a duplicate id.
   const match = await prisma.match.upsert({
     where: { id: 'demo' },
-    update: { name: 'India vs Australia — T20 Demo', status: 'live' },
-    create: { id: 'demo', name: 'India vs Australia — T20 Demo', status: 'live' },
+    update: { name: 'India vs Australia — T20 Demo', status: 'live', lastBallSeq: demoBalls.length - 1 },
+    create: { id: 'demo', name: 'India vs Australia — T20 Demo', status: 'live', lastBallSeq: demoBalls.length - 1 },
   });
 
   const innings = await prisma.innings.upsert({
     where: { matchId_inningsNumber: { matchId: match.id, inningsNumber: 1 } },
     update: { runs: totalRuns, wickets: totalWickets, legalBalls },
     create: {
-      matchId: match.id,
+      match: { connect: { id: match.id } },
       inningsNumber: 1,
       runs: totalRuns,
       wickets: totalWickets,
@@ -62,7 +62,7 @@ export async function seed() {
   // Balls are replaced wholesale so the demo always matches the script above.
   await prisma.ball.deleteMany({ where: { inningsId: innings.id } });
   await prisma.ball.createMany({
-    data: demoBalls.map((b) => ({ ...b, inningsId: innings.id })),
+    data: demoBalls.map((b) => ({ ...b, matchId: match.id, inningsId: innings.id })),
   });
 
   console.log(

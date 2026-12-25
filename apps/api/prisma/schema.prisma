@@ -42,8 +42,10 @@ model Match {
   id        String   @id @default(uuid())
   name      String
   status    String   @default("upcoming")
-  createdAt DateTime @default(now())
+  createdAt   DateTime @default(now())
+  lastBallSeq Int      @default(0)
 
+  balls        Ball[]
   innings      Innings[]
   predictions  Prediction[]
   chatMessages ChatMessage[]
@@ -74,6 +76,7 @@ model Innings {
 // The unique constraint on (inningsId, seq) guarantees the ordering contract.
 model Ball {
   id         String   @id @default(uuid())
+  matchId    String
   inningsId  String
   seq        Int
   overNumber Int
@@ -83,9 +86,11 @@ model Ball {
   extras     String? // null, "wide", "noball", or "bye"
   createdAt  DateTime @default(now())
 
+  match   Match   @relation(fields: [matchId], references: [id], onDelete: Cascade)
   innings Innings @relation(fields: [inningsId], references: [id], onDelete: Cascade)
 
-  @@unique([inningsId, seq])
+  @@unique([matchId, seq])
+  @@index([matchId, seq])
   @@index([inningsId, seq])
   @@index([inningsId, overNumber])
 }
@@ -108,6 +113,7 @@ model Prediction {
 
   @@index([matchId])
   @@index([userId])
+  @@unique([userId, inningsId, over])
 }
 
 // One chat message a fan sends while watching a match.
