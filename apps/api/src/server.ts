@@ -275,8 +275,10 @@ async function generateBall() {
     console.log(
       `Ball ${result.ball.seq}: ${runs} run(s), ${result.innings.runs}/${result.innings.wickets}`,
     );
+    return { status: 'generated' as const };
   } catch (error) {
     console.error('Could not generate or save ball:', error);
+    return { status: 'failed' as const };
   } finally {
     generatingBall = false;
   }
