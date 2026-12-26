@@ -1,6 +1,7 @@
 
 import { createServer } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
+import { GoogleGenAI } from '@google/genai';
 import { createApp } from './app.js';
 import { prisma } from './lib/prisma.js';
 import { requireAuth, requireAdmin } from './middleware/auth.js';
@@ -105,8 +106,13 @@ wss.on('connection', async (websocket, request) => {
     }
 
     const queued = (pendingMessages.get(websocket) ?? [])
-      .map((message) => JSON.parse(message) as { ball: { seq: number } })
-      .filter((message) => message.ball.seq > lastSentSeq)
+      .map((message) => JSON.parse(message) as {
+        type: string;
+        ball: { seq: number };
+      })
+      .filter((message) =>
+        message.type === 'commentary' || message.ball.seq > lastSentSeq
+      )
       .sort((a, b) => a.ball.seq - b.ball.seq);
 
     for (const message of queued) {
@@ -172,16 +178,6 @@ async function generateBall() {
       const ballNumber = (innings.legalBalls % 6) + 1;
       const overNumber = Math.floor(innings.legalBalls / 6) + 1;
 
-      const commentary = wickets > 0
-        ? `WICKET! A batter is dismissed on ball ${ballNumber} of over ${overNumber}.`
-        : runs === 6
-          ? `SIX! A huge hit sends the ball over the boundary.`
-          : runs === 4
-            ? `FOUR! Brilliant timing sends the ball to the boundary.`
-            : runs === 0
-              ? `Dot ball. The bowler keeps the batter quiet.`
-              : `${runs} run${runs === 1 ? '' : 's'} taken on ball ${ballNumber} of over ${overNumber}.`;
-
       const ball = await tx.ball.create({
         data: {
           matchId: 'demo',
@@ -191,7 +187,7 @@ async function generateBall() {
           ballNumber,
           runs,
           wickets,
-          commentary,
+          commentary: null,
         },
       });
 
@@ -284,6 +280,119 @@ async function generateBall() {
   }
 }
 
+
+let commentaryGenerating = false;
+
+async function generatePendingCommentary() {
+  if (commentaryGenerating) return;
+
+  commentaryGenerating = true;
+
+  try {
+    const pending = await prisma.ball.findMany({
+      where: { matchId: 'demo', commentary: null },
+      orderBy: { seq: 'desc' },
+      take: 10,
+      include: { innings: { select: { inningsNumber: true } } },
+    });
+
+    if (pending.length === 0) return;
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      console.error('GEMINI_API_KEY is unavailable for ball commentary.');
+      return;
+    }
+
+    const ai = new GoogleGenAI({ apiKey });
+
+    const deliveries = pending.map((ball) => ({
+      seq: ball.seq,
+      innings: ball.innings.inningsNumber,
+      over: ball.overNumber,
+      ball: ball.ballNumber,
+      runs: ball.runs,
+      wickets: ball.wickets,
+      extras: ball.extras,
+    }));
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-3.5-flash-lite',
+      contents: [
+        'Write exactly one short, accurate cricket commentary line for each delivery.',
+        'Use only the supplied facts: innings, over, ball, runs, wickets and extras.',
+        'Never invent player names, teams, shots, fielding actions or match situations.',
+        'Do not say an over starts or ends unless that fact is explicitly provided.',
+        'Describe wickets only when wickets is greater than zero.',
+        'Do not describe a boundary unless runs explicitly confirms it.',
+        'Keep each line natural, varied and under 160 characters.',
+        'Return only a JSON array of objects with numeric seq and commentary string fields.',
+        `DELIVERIES: ${JSON.stringify(deliveries)}`,
+      ].join('\n\n'),
+    });
+
+    const raw = response.text?.trim() ?? '';
+    const cleaned = raw
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/, '');
+
+    const results = JSON.parse(cleaned) as {
+      seq: number;
+      commentary: string;
+    }[];
+
+    if (!Array.isArray(results)) {
+      throw new Error('Gemini commentary response was not an array.');
+    }
+
+    let savedCount = 0;
+    for (const item of results) {
+      const seq = Number(item.seq);
+      const validBall = pending.find((ball) => ball.seq === seq);
+      if (!validBall || typeof item.commentary !== 'string') continue;
+
+      const commentary = item.commentary.trim().slice(0, 160);
+      if (!commentary) continue;
+
+      const updated = await prisma.ball.updateMany({
+        where: {
+          seq,
+          matchId: 'demo',
+          commentary: null,
+        },
+        data: { commentary },
+      });
+
+      if (updated.count === 0) continue;
+      savedCount += updated.count;
+
+      const message = JSON.stringify({
+        type: 'commentary',
+        matchId: 'demo',
+        ball: { seq: item.seq, commentary },
+      });
+
+      for (const [websocket, matchId] of viewerMatches) {
+        if (matchId !== 'demo' || websocket.readyState !== WebSocket.OPEN) {
+          continue;
+        }
+
+        if (replayingSockets.has(websocket)) {
+          pendingMessages.get(websocket)?.push(message);
+        } else {
+          websocket.send(message);
+        }
+      }
+    }
+
+    console.log(`Gemini returned ${results.length} items; saved ${savedCount} commentary updates.`);
+  } catch (error) {
+    console.error('Could not generate AI ball commentary:', error);
+  } finally {
+    commentaryGenerating = false;
+  }
+}
+
 async function startServer() {
   await prisma.$connect();
 
@@ -307,6 +416,10 @@ async function startServer() {
   setInterval(() => {
     void generateBall();
   }, 3000);
+
+  setInterval(() => {
+    void generatePendingCommentary();
+  }, 30000);
 }
 
 startServer().catch((error) => {
