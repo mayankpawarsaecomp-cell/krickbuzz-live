@@ -71,8 +71,8 @@ function App() {
 
 
   useEffect(() => {
-    const API_BASE = 'https://urban-enigma-5vq9qv7rpjrxcvg49-4000.app.github.dev';
-    const WS_BASE = 'wss://urban-enigma-5vq9qv7rpjrxcvg49-4000.app.github.dev/ws?matchId=demo';
+    const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+    const WS_BASE = API_BASE.replace(/^http/, 'ws') + '/ws?matchId=demo';
     const allBalls = new Map<number, LiveBall>();
 
     let socket: WebSocket | null = null;
@@ -105,6 +105,12 @@ function App() {
       });
     };
 
+    const updateCommentary = (seq: number, commentary: string) => {
+      const existing = allBalls.get(seq);
+      if (!existing) return;
+      mergeBalls([{ ...existing, commentary }]);
+    };
+
     const connect = () => {
       if (disposed) return;
 
@@ -121,6 +127,8 @@ function App() {
           const message = JSON.parse(event.data);
           if (message.type === 'ball') {
             mergeBalls([message.ball as LiveBall]);
+          } else if (message.type === 'commentary') {
+            updateCommentary(message.ball.seq, message.ball.commentary);
           }
         } catch (error) {
           console.error('Could not process live match update:', error);
@@ -169,7 +177,7 @@ function App() {
     setPredictionError('');
 
     try {
-      const API_BASE = 'https://urban-enigma-5vq9qv7rpjrxcvg49-4000.app.github.dev';
+      const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:4000';
       const currentInnings = Math.max(1, ...deliveries.map((ball) => ball.innings));
       const nextOver =
         Math.floor(score.legalBalls / 6) + 1 +
@@ -200,7 +208,7 @@ function App() {
   };
 
   useEffect(() => {
-    const API_BASE = 'https://urban-enigma-5vq9qv7rpjrxcvg49-4000.app.github.dev';
+    const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
     const loadLeaderboard = async () => {
       try {
@@ -225,7 +233,7 @@ function App() {
     setAskAnswer('');
 
     try {
-      const API_BASE = 'https://urban-enigma-5vq9qv7rpjrxcvg49-4000.app.github.dev';
+      const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:4000';
       const response = await fetch(`${API_BASE}/api/matches/demo/ask`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -250,7 +258,7 @@ function App() {
     setChatError('');
 
     try {
-      const API_BASE = 'https://urban-enigma-5vq9qv7rpjrxcvg49-4000.app.github.dev';
+      const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:4000';
       const response = await fetch(`${API_BASE}/api/matches/demo/chat`, {
         method: 'POST',
         headers: {
@@ -281,7 +289,7 @@ function App() {
     setChatError('');
 
     try {
-      const API_BASE = 'https://urban-enigma-5vq9qv7rpjrxcvg49-4000.app.github.dev';
+      const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:4000';
       const response = await fetch(`${API_BASE}/api/auth/${mode}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -306,7 +314,7 @@ function App() {
   };
 
   useEffect(() => {
-    const API_BASE = 'https://urban-enigma-5vq9qv7rpjrxcvg49-4000.app.github.dev';
+    const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
     const loadChat = async () => {
       try {
