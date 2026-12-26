@@ -72,6 +72,7 @@ wss.on('connection', async (websocket, request) => {
           runs: ball.runs,
           wickets: ball.wickets,
           extras: ball.extras,
+          commentary: ball.commentary,
           createdAt: ball.createdAt.toISOString(),
         },
       }));
@@ -147,6 +148,16 @@ async function generateBall() {
       const ballNumber = (innings.legalBalls % 6) + 1;
       const overNumber = Math.floor(innings.legalBalls / 6) + 1;
 
+      const commentary = wickets > 0
+        ? `WICKET! A batter is dismissed on ball ${ballNumber} of over ${overNumber}.`
+        : runs === 6
+          ? `SIX! A huge hit sends the ball over the boundary.`
+          : runs === 4
+            ? `FOUR! Brilliant timing sends the ball to the boundary.`
+            : runs === 0
+              ? `Dot ball. The bowler keeps the batter quiet.`
+              : `${runs} run${runs === 1 ? '' : 's'} taken on ball ${ballNumber} of over ${overNumber}.`;
+
       const ball = await tx.ball.create({
         data: {
           matchId: 'demo',
@@ -156,6 +167,7 @@ async function generateBall() {
           ballNumber,
           runs,
           wickets,
+          commentary,
         },
       });
 
@@ -217,6 +229,7 @@ async function generateBall() {
         ballNumber: result.ballNumber,
         runs: result.ball.runs,
         wickets: result.ball.wickets,
+        commentary: result.ball.commentary,
         createdAt: result.ball.createdAt.toISOString(),
       },
       score: {

@@ -9,6 +9,7 @@ type LiveBall = {
   runs: number;
   wickets: number;
   extras?: string | null;
+  commentary?: string | null;
   createdAt: string;
 };
 
@@ -541,6 +542,11 @@ function App() {
                         <p className="truncate text-xs text-slate-400">
                           Delivery sequence #{ball.seq}
                         </p>
+                        {ball.commentary && (
+                          <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                            {ball.commentary}
+                          </p>
+                        )}
                       </div>
                     </div>
                   ))
