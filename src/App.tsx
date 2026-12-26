@@ -40,6 +40,31 @@ type LiveScore = {
   overs: string;
 };
 
+
+type SavedScorecard = {
+  score: LiveScore;
+  deliveries: LiveBall[];
+  savedAt: string;
+};
+
+const SCORECARD_KEY = 'krikbuzz_scorecard_v1';
+
+function loadSavedScorecard(): SavedScorecard | null {
+  try {
+    const raw = localStorage.getItem(SCORECARD_KEY);
+    if (!raw) return null;
+
+    const saved = JSON.parse(raw) as SavedScorecard;
+
+    if (!saved.score || !Array.isArray(saved.deliveries)
+        || !saved.savedAt) return null;
+
+    return saved;
+  } catch {
+    return null;
+  }
+}
+
 const initialDeliveries: LiveBall[] = [];
 
 const initialScore: LiveScore = {
@@ -72,9 +97,24 @@ function App() {
   const [predictionBusy, setPredictionBusy] = useState(false);
   const [predictionError, setPredictionError] = useState('');
 
-  const [deliveries, setDeliveries] = useState<LiveBall[]>(initialDeliveries);
-  const [score, setScore] = useState<LiveScore>(initialScore);
+  const [deliveries, setDeliveries] = useState<LiveBall[]>(() => loadSavedScorecard()?.deliveries ?? initialDeliveries);
+  const [score, setScore] = useState<LiveScore>(() => loadSavedScorecard()?.score ?? initialScore);
   const [connectionStatus, setConnectionStatus] = useState('Connecting');
+  const [online, setOnline] = useState(navigator.onLine);
+  const [savedAt, setSavedAt] = useState(
+    () => loadSavedScorecard()?.savedAt ?? ''
+  );
+
+  useEffect(() => {
+    const updateNetwork = () => setOnline(navigator.onLine);
+    window.addEventListener('online', updateNetwork);
+    window.addEventListener('offline', updateNetwork);
+
+    return () => {
+      window.removeEventListener('online', updateNetwork);
+      window.removeEventListener('offline', updateNetwork);
+    };
+  }, []);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
 
@@ -131,12 +171,29 @@ function App() {
       );
       const legalBalls = inningsBalls.filter((ball) => ball.extras !== 'wide').length;
 
-      setScore({
+      const updatedScore: LiveScore = {
         runs,
         wickets,
         legalBalls,
         overs: `${Math.floor(legalBalls / 6)}.${legalBalls % 6}`,
-      });
+      };
+
+      setScore(updatedScore);
+
+      if (sorted.length > 0) {
+        const snapshot: SavedScorecard = {
+          score: updatedScore,
+          deliveries: sorted.slice(-12).reverse(),
+          savedAt: new Date().toISOString(),
+        };
+
+        try {
+          localStorage.setItem(SCORECARD_KEY, JSON.stringify(snapshot));
+          setSavedAt(snapshot.savedAt);
+        } catch {
+          // Live updates continue if local storage is unavailable.
+        }
+      }
     };
 
     const updateCommentary = (seq: number, commentary: string) => {
@@ -146,19 +203,39 @@ function App() {
     };
 
     const connect = () => {
-      if (disposed) return;
+      if (disposed || !navigator.onLine) return;
+
+      if (socket && (
+        socket.readyState === WebSocket.CONNECTING ||
+        socket.readyState === WebSocket.OPEN
+      )) return;
+
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
+      }
 
       const lastSeq = allBalls.size
         ? Math.max(...allBalls.keys())
         : -1;
 
-      socket = new WebSocket(`${WS_BASE}&since=${lastSeq}`);
+      const ws = new WebSocket(`${WS_BASE}&since=${lastSeq}`);
+      socket = ws;
 
-      socket.onopen = () => setConnectionStatus('Connected');
+      ws.onopen = () => {
+        if (socket !== ws || disposed) {
+          ws.close();
+          return;
+        }
+        setConnectionStatus('Connected');
+      };
 
-      socket.onmessage = (event) => {
+      ws.onmessage = (event) => {
+        if (disposed || !navigator.onLine || socket !== ws) return;
+
         try {
           const message = JSON.parse(event.data);
+
           if (message.type === 'ball') {
             mergeBalls([message.ball as LiveBall]);
           } else if (message.type === 'commentary') {
@@ -169,14 +246,57 @@ function App() {
         }
       };
 
-      socket.onerror = () => setConnectionStatus('Connection error');
+      ws.onerror = () => {
+        if (socket === ws) {
+          setConnectionStatus('Connection error');
+        }
+      };
 
-      socket.onclose = () => {
+      ws.onclose = () => {
+        if (socket !== ws) return;
+
+        socket = null;
+
         if (disposed) return;
-        setConnectionStatus('Disconnected');
-        reconnectTimer = setTimeout(connect, 1500);
+
+        setConnectionStatus(
+          navigator.onLine ? 'Disconnected' : 'Offline'
+        );
+
+        if (navigator.onLine) {
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = undefined;
+            connect();
+          }, 1500);
+        }
       };
     };
+
+    const handleOffline = () => {
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
+      }
+
+      const oldSocket = socket;
+      socket = null;
+      oldSocket?.close();
+
+      setConnectionStatus('Offline');
+    };
+
+    const handleOnline = () => {
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
+      }
+
+      setConnectionStatus('Connecting');
+      connect();
+    };
+
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
 
     fetch(`${API_BASE}/api/matches/demo/balls`)
       .then((response) => {
@@ -196,6 +316,8 @@ function App() {
   
   return () => {
       disposed = true;
+    window.removeEventListener('offline', handleOffline);
+    window.removeEventListener('online', handleOnline);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       socket?.close();
     };
@@ -471,17 +593,29 @@ function App() {
           <div className="flex items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-2 text-xs font-bold text-emerald-300">
             <span
               className={`h-2 w-2 animate-pulse rounded-full ${
-                connectionStatus === 'Connected'
+                online && connectionStatus === 'Connected'
                   ? 'bg-emerald-400'
                   : 'bg-yellow-400'
               }`}
             />
-            {connectionStatus.toUpperCase()}
+            {online ? connectionStatus.toUpperCase() : 'OFFLINE'}
           </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
+        {(!online || connectionStatus !== 'Connected') && (
+          <div role="status" className="my-4 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-200">
+            <p className="font-bold">
+              {!online ? 'Offline mode' : 'Live connection unavailable'}
+            </p>
+            <p className="mt-1">
+              {savedAt
+                ? `Showing saved scorecard. Last saved: ${new Date(savedAt).toLocaleString()}`
+                : 'No saved scorecard yet. Connect to the internet to load match data.'}
+            </p>
+          </div>
+        )}
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-400">
@@ -507,7 +641,7 @@ function App() {
               </p>
             </div>
             <span className="rounded-full bg-red-500/15 px-3 py-1.5 text-xs font-bold text-red-300">
-              ● LIVE DEMO
+              {online && connectionStatus === 'Connected' ? '● LIVE DEMO' : '● SAVED SCORECARD'}
             </span>
           </div>
 
@@ -526,7 +660,7 @@ function App() {
               </div>
 
               <p className="mt-3 text-sm text-slate-300">
-                Live demo score · Updates with every delivery
+                {online && connectionStatus === 'Connected' ? 'Live demo score · Updates with every delivery' : 'Last available score · Live updates unavailable'}
               </p>
 
               <div className="mt-5 flex flex-wrap gap-5 text-sm">
@@ -555,7 +689,7 @@ function App() {
               </p>
               <div className="mt-4 text-sm">
                 <p className="font-semibold text-emerald-300">
-                  {connectionStatus}
+                  {online ? connectionStatus : 'Offline'}
                 </p>
                 <p className="mt-2 text-slate-400">
                   Match ID: demo
@@ -610,6 +744,9 @@ function App() {
             </button>
           ))}
         </nav>
+
+
+
 
         {activeTab === 'Overview' && (
           <div className="grid gap-6 lg:grid-cols-[1.3fr_0.7fr]">
