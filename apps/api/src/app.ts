@@ -357,6 +357,7 @@ export function createApp() {
   });
 
   app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    void _next;
     console.error(err);
     res.status(500).json({ error: 'Internal server error' });
   });
