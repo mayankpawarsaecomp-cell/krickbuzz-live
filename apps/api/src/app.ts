@@ -1,4 +1,5 @@
 import express from 'express';
+import { GoogleGenAI } from '@google/genai';
 import cors from 'cors';
 import { healthRouter } from './routes/health.js';
 import { authRouter } from './routes/auth.js';
@@ -214,6 +215,10 @@ export function createApp() {
         });
       }
 
+      if (!process.env.GEMINI_API_KEY) {
+        return res.status(503).json({ error: 'Gemini API key is not configured' });
+      }
+
       const match = await prisma.match.findUnique({
         where: { id: req.params.id },
         include: {
@@ -232,44 +237,59 @@ export function createApp() {
       const overs = Math.floor(innings.legalBalls / 6) +
         '.' + (innings.legalBalls % 6);
 
-      const q = question.toLowerCase();
-      let answer: string;
+      const recentBalls = await prisma.ball.findMany({
+        where: { inningsId: innings.id },
+        orderBy: { seq: 'desc' },
+        take: 12,
+        select: {
+          seq: true,
+          overNumber: true,
+          ballNumber: true,
+          runs: true,
+          wickets: true,
+          extras: true,
+        },
+      });
 
-      if (q.includes('last over') || q.includes('last six') ||
-          q.includes('last over summary')) {
-        const lastOverNumber = Math.max(0, Math.floor(
-          Math.max(innings.legalBalls - 1, 0) / 6
-        ));
+      const matchContext = {
+        match: match.name,
+        status: match.status,
+        innings: innings.inningsNumber,
+        score: `${innings.runs}/${innings.wickets}`,
+        overs,
+        legalBalls: innings.legalBalls,
+        recentDeliveries: recentBalls.reverse(),
+      };
 
-        const balls = await prisma.ball.findMany({
-          where: {
-            inningsId: innings.id,
-            overNumber: lastOverNumber,
-          },
-          orderBy: { ballNumber: 'asc' },
-        });
+      const ai = new GoogleGenAI({
+        apiKey: process.env.GEMINI_API_KEY,
+      });
 
-        if (balls.length === 0) {
-          answer = 'There are no deliveries recorded in the current innings yet.';
-        } else {
-          const runs = balls.reduce((sum, ball) => sum + ball.runs, 0);
-          const wickets = balls.reduce((sum, ball) => sum + ball.wickets, 0);
-          answer = `Over ${lastOverNumber + 1}: ${runs} runs and ${wickets} wickets across ${balls.length} recorded deliveries.`;
-        }
-      } else if (
-        q.includes('score') || q.includes('run') ||
-        q.includes('wicket') || q.includes('over') ||
-        q.includes('innings') || q.includes('how many')
-      ) {
-        answer = `Current match data: Innings ${innings.inningsNumber}, ${innings.runs}/${innings.wickets} after ${overs} overs.`;
-      } else {
-        answer = 'I can currently answer questions about the score, runs, wickets, overs, and the last over using recorded match data. I do not have enough verified data to answer that question.';
+      const result = await ai.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: [
+          'You are Ask the Match, a cricket match assistant.',
+          'Answer the fan question using ONLY the supplied match data.',
+          'Never invent players, events, statistics, or outcomes.',
+          'If the data does not contain the answer, clearly say that there is not enough recorded data.',
+          'Keep the answer concise, friendly, and understandable.',
+          `MATCH DATA: ${JSON.stringify(matchContext)}`,
+          `FAN QUESTION: ${question.trim()}`,
+        ].join('\n\n'),
+      });
+
+      const answer = result.text?.trim();
+
+      if (!answer) {
+        return res.status(502).json({ error: 'Gemini returned an empty answer. Please try again.' });
       }
 
-      return res.json({ answer });
+      return res.json({ answer, source: 'gemini' });
     } catch (error) {
-      console.error('Ask the Match failed:', error);
-      return res.status(500).json({ error: 'Could not answer the question' });
+      console.error('Ask the Match Gemini error:', error);
+      return res.status(502).json({
+        error: 'The AI assistant is temporarily unavailable. Please try again.',
+      });
     }
   });
 
