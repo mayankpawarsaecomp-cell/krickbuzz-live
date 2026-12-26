@@ -123,6 +123,9 @@ export function createApp() {
       return res.status(429).json({ error: 'Chat rate limit exceeded. Try again shortly.' });
     }
 
+    recent.push(now);
+    chatRateLimits.set(userId, recent);
+
     try {
       let moderationDecision = '';
 
@@ -174,9 +177,6 @@ export function createApp() {
           user: { select: { id: true, name: true } },
         },
       });
-
-      recent.push(now);
-      chatRateLimits.set(userId, recent);
 
       return res.status(201).json({ message });
     } catch (error) {
