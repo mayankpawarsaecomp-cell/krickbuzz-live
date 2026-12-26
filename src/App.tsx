@@ -162,14 +162,18 @@ function App() {
       const currentInnings = Math.max(1, ...sorted.map((ball) => ball.innings));
       const inningsBalls = sorted.filter((ball) => ball.innings === currentInnings);
       const runs = inningsBalls.reduce(
-        (total, ball) => total + ball.runs + (ball.extras === 'wide' ? 1 : 0),
+        (total, ball) =>
+          total + ball.runs +
+          (ball.extras === 'wide' || ball.extras === 'noball' ? 1 : 0),
         0
       );
       const wickets = inningsBalls.reduce(
         (total, ball) => total + (ball.wickets ?? 0),
         0
       );
-      const legalBalls = inningsBalls.filter((ball) => ball.extras !== 'wide').length;
+      const legalBalls = inningsBalls.filter(
+        (ball) => ball.extras !== 'wide' && ball.extras !== 'noball'
+      ).length;
 
       const updatedScore: LiveScore = {
         runs,

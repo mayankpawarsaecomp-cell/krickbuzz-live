@@ -5,6 +5,11 @@ import { GoogleGenAI } from '@google/genai';
 import { createApp } from './app.js';
 import { prisma } from './lib/prisma.js';
 import { requireAuth, requireAdmin } from './middleware/auth.js';
+import {
+  calculateDelivery,
+  calculatePredictionPoints,
+  isOverComplete,
+} from './lib/cricket.js';
 
 const PORT = Number(process.env.PORT ?? 4000);
 
@@ -164,11 +169,20 @@ async function generateBall() {
 
   try {
     const possibleRuns = [0, 0, 1, 1, 2, 3, 4, 6];
-    const isWicket = Math.random() < 0.08;
-    const runs = isWicket
+    const extraRoll = Math.random();
+    const extras =
+      extraRoll < 0.04 ? 'wide' :
+      extraRoll < 0.07 ? 'noball' :
+      null;
+
+    const isWicket = !extras && Math.random() < 0.08;
+    const runs = isWicket || extras === 'wide'
       ? 0
       : possibleRuns[Math.floor(Math.random() * possibleRuns.length)];
     const wickets = isWicket ? 1 : 0;
+    const delivery = calculateDelivery(runs, extras);
+    const totalRuns = delivery.totalRuns;
+    const legalBallIncrement = delivery.legalBalls;
 
     // Save the delivery and score together in one database transaction.
     const result = await prisma.$transaction(async (tx) => {
@@ -208,6 +222,7 @@ async function generateBall() {
           ballNumber,
           runs,
           wickets,
+          extras,
           commentary: null,
         },
       });
@@ -215,24 +230,29 @@ async function generateBall() {
       const updatedInnings = await tx.innings.update({
         where: { id: innings.id },
         data: {
-          runs: { increment: runs },
+          runs: { increment: totalRuns },
           wickets: { increment: wickets },
-          legalBalls: { increment: 1 },
+          legalBalls: { increment: legalBallIncrement },
         },
       });
 
       const overFinished =
-        updatedInnings.legalBalls % 6 === 0 ||
+        (legalBallIncrement > 0 && isOverComplete(updatedInnings.legalBalls)) ||
         updatedInnings.wickets >= 10 ||
         updatedInnings.legalBalls >= 120;
 
       if (overFinished) {
-        const overTotal = await tx.ball.aggregate({
+        const overBalls = await tx.ball.findMany({
           where: { inningsId: innings.id, overNumber },
-          _sum: { runs: true },
+          select: { runs: true, extras: true },
         });
 
-        const actualRuns = overTotal._sum.runs ?? 0;
+        const actualRuns = overBalls.reduce(
+          (total, delivery) =>
+            total + delivery.runs +
+            (delivery.extras === 'wide' || delivery.extras === 'noball' ? 1 : 0),
+          0,
+        );
         const actualBucket = actualRuns <= 5 ? 0 : actualRuns <= 10 ? 1 : 2;
         const bucketOrder = ['0-5', '6-10', '11+'];
 
@@ -242,12 +262,10 @@ async function generateBall() {
 
         for (const prediction of predictions) {
           const predictedBucket = bucketOrder.indexOf(prediction.bucket);
-          const points =
-            predictedBucket === actualBucket
-              ? 10
-              : Math.abs(predictedBucket - actualBucket) === 1
-                ? 3
-                : 0;
+          const points = calculatePredictionPoints(
+            predictedBucket,
+            actualBucket,
+          );
 
           await tx.prediction.update({
             where: { id: prediction.id },
@@ -271,6 +289,7 @@ async function generateBall() {
         ballNumber: result.ballNumber,
         runs: result.ball.runs,
         wickets: result.ball.wickets,
+        extras: result.ball.extras,
         commentary: result.ball.commentary,
         createdAt: result.ball.createdAt.toISOString(),
       },
@@ -293,7 +312,7 @@ async function generateBall() {
     }
 
     console.log(
-      `Ball ${result.ball.seq}: ${runs} run(s), ${result.innings.runs}/${result.innings.wickets}`,
+      `Ball ${result.ball.seq}: ${totalRuns} run(s), ${result.innings.runs}/${result.innings.wickets}`,
     );
     return { status: 'generated' as const };
   } catch (error) {
