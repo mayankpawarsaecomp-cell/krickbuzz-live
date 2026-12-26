@@ -477,12 +477,12 @@ function App() {
           </div>
         </section>
 
-        <nav className="my-6 flex gap-2 overflow-x-auto border-b border-white/10 pb-3">
+        <nav aria-label="Match navigation" className="my-6 flex gap-2 overflow-x-auto border-b border-white/10 pb-3">
           {tabs.map((tab) => (
             <button
-              key={tab}
+              key={tab} aria-pressed={activeTab === tab}
               onClick={() => setActiveTab(tab)}
-              className={`whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-bold transition ${
+              className={`focus-visible:ring-2 focus-visible:ring-emerald-400 whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-bold transition ${
                 activeTab === tab
                   ? 'bg-emerald-400 text-slate-950'
                   : 'bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white'
@@ -550,11 +550,9 @@ function App() {
                         <p className="truncate text-xs text-slate-400">
                           Delivery sequence #{ball.seq}
                         </p>
-                        {ball.commentary && (
-                          <p className="mt-1 text-xs leading-relaxed text-slate-300">
-                            {ball.commentary}
-                          </p>
-                        )}
+                        <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                          {ball.commentary || 'AI commentary not yet available'}
+                        </p>
                       </div>
                     </div>
                   ))
@@ -615,12 +613,12 @@ function App() {
             <div className="mt-6 grid grid-cols-3 gap-3">
               {['0-5', '6-10', '11+'].map((bucket) => (
                 <button
-                  key={bucket}
+                  key={bucket} aria-pressed={selectedBucket === bucket}
                   onClick={() => {
                     setSelectedBucket(bucket);
                     setPredictionSubmitted(false);
                   }}
-                  className={`rounded-xl border p-4 text-center font-black transition ${
+                  className={`focus-visible:ring-2 focus-visible:ring-emerald-400 rounded-xl border p-4 text-center font-black transition ${
                     selectedBucket === bucket
                       ? 'border-emerald-400 bg-emerald-400/15 text-emerald-300'
                       : 'border-white/10 bg-white/5 text-white hover:border-white/30'
@@ -634,19 +632,19 @@ function App() {
             <button
               disabled={!selectedBucket || predictionBusy || !chatToken}
               onClick={submitPrediction}
-              className="mt-5 w-full rounded-xl bg-emerald-400 px-5 py-3 font-black text-slate-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
+              className="focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 mt-5 w-full rounded-xl bg-emerald-400 px-5 py-3 font-black text-slate-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
             >
               {predictionBusy ? 'Submitting...' : 'Submit prediction'}
             </button>
 
             {predictionError && (
-              <p className="mt-4 text-sm font-semibold text-red-400">
+              <p role="alert" className="mt-4 text-sm font-semibold text-red-400">
                 {predictionError}
               </p>
             )}
 
             {predictionSubmitted && (
-              <p className="mt-4 text-sm font-semibold text-emerald-300">
+              <p role="status" className="mt-4 text-sm font-semibold text-emerald-300">
                 Prediction submitted successfully: {selectedBucket} runs.
               </p>
             )}
@@ -692,27 +690,27 @@ function App() {
               <div className="mt-5 rounded-xl border border-white/10 bg-white/[0.03] p-4">
                 <h4 className="font-bold">Join the conversation</h4>
                 <input
-                  value={chatName}
+                  aria-label="Your name" value={chatName}
                   onChange={(e) => setChatName(e.target.value)}
                   placeholder="Your name (for signup)"
                   className="mt-3 w-full rounded-lg border border-white/10 bg-[#080d18] px-4 py-3 text-sm text-white"
                 />
                 <input
                   type="email"
-                  value={chatEmail}
+                  aria-label="Email address" value={chatEmail}
                   onChange={(e) => setChatEmail(e.target.value)}
                   placeholder="Email address"
                   className="mt-3 w-full rounded-lg border border-white/10 bg-[#080d18] px-4 py-3 text-sm text-white"
                 />
                 <input
                   type="password"
-                  value={chatPassword}
+                  aria-label="Password" value={chatPassword}
                   onChange={(e) => setChatPassword(e.target.value)}
                   placeholder="Password (at least 8 characters)"
                   className="mt-3 w-full rounded-lg border border-white/10 bg-[#080d18] px-4 py-3 text-sm text-white"
                 />
                 {chatError && (
-                  <p className="mt-3 text-sm text-red-400">{chatError}</p>
+                  <p role="alert" className="mt-3 text-sm text-red-400">{chatError}</p>
                 )}
                 <div className="mt-4 flex flex-wrap gap-3">
                   <button
@@ -764,7 +762,7 @@ function App() {
             {chatToken && (
               <div className="mt-5">
                 <textarea
-                  value={chatText}
+                  aria-label="Write a fan chat message" value={chatText}
                   onChange={(e) => setChatText(e.target.value)}
                   placeholder="Write a message to cricket fans..."
                   maxLength={500}
@@ -772,12 +770,12 @@ function App() {
                   className="w-full rounded-xl border border-white/10 bg-[#080d18] p-4 text-sm text-white outline-none focus:border-emerald-400"
                 />
                 {chatError && (
-                  <p className="mt-2 text-sm text-red-400">{chatError}</p>
+                  <p role="alert" className="mt-2 text-sm text-red-400">{chatError}</p>
                 )}
                 <button
                   onClick={sendChatMessage}
                   disabled={chatBusy || !chatText.trim()}
-                  className="mt-3 rounded-lg bg-emerald-400 px-5 py-3 text-sm font-bold text-[#07120e] disabled:opacity-50"
+                  className="focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 mt-3 rounded-lg bg-emerald-400 px-5 py-3 text-sm font-bold text-[#07120e] disabled:opacity-50"
                 >
                   {chatBusy ? 'Sending...' : 'Send message'}
                 </button>
@@ -795,7 +793,7 @@ function App() {
             </p>
 
             <textarea
-              value={askQuestion}
+              aria-label="Ask a question about the match" value={askQuestion}
               onChange={(e) => setAskQuestion(e.target.value)}
               placeholder="Example: What is the current score?"
               maxLength={300}
@@ -806,7 +804,7 @@ function App() {
             <button
               onClick={askTheMatch}
               disabled={askBusy || askQuestion.trim().length < 3}
-              className="mt-3 rounded-lg bg-emerald-400 px-5 py-3 text-sm font-bold text-[#07120e] disabled:opacity-50"
+              className="focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 mt-3 rounded-lg bg-emerald-400 px-5 py-3 text-sm font-bold text-[#07120e] disabled:opacity-50"
             >
               {askBusy ? 'Thinking...' : 'Ask the Match'}
             </button>
@@ -814,7 +812,7 @@ function App() {
             {askAnswer && (
               <div className="mt-5 rounded-xl border border-emerald-400/20 bg-emerald-400/10 p-4">
                 <h4 className="font-bold text-emerald-300">Match answer</h4>
-                <p className="mt-2 text-sm text-slate-200">{askAnswer}</p>
+                <p role="status" className="mt-2 text-sm text-slate-200">{askAnswer}</p>
               </div>
             )}
           </section>
