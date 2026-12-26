@@ -11,7 +11,19 @@ const chatRateLimits = new Map<string, number[]>();
 export function createApp() {
   const app = express();
 
-  app.use(cors());
+  const allowedOrigins = (
+    process.env.FRONTEND_ORIGINS ??
+    'https://urban-enigma-5vq9qv7rpjrxcvg49-4173.app.github.dev,http://localhost:5173'
+  ).split(',').map((origin) => origin.trim()).filter(Boolean);
+
+  app.use(cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error('Origin not allowed by CORS'));
+    },
+  }));
   app.use(express.json());
 
   app.use('/api/health', healthRouter);

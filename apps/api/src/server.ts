@@ -37,20 +37,40 @@ const wss = new WebSocketServer({ noServer: true });
 
 const viewerMatches = new Map<WebSocket, string>();
 
+const allowedWebSocketOrigins = (
+  process.env.FRONTEND_ORIGINS ??
+  'https://urban-enigma-5vq9qv7rpjrxcvg49-4173.app.github.dev,http://localhost:5173'
+).split(',').map((origin) => origin.trim()).filter(Boolean);
+
 server.on('upgrade', (request, socket, head) => {
-  const url = new URL(
-    request.url ?? '/',
-    `http://${request.headers.host ?? 'localhost'}`,
-  );
+  try {
+    const url = new URL(
+      request.url ?? '/',
+      `http://${request.headers.host ?? 'localhost'}`,
+    );
 
-  if (url.pathname !== '/ws') {
+    const origin = request.headers.origin;
+    const matchId = url.searchParams.get('matchId') ?? 'demo';
+    const rawSince = url.searchParams.get('since') ?? '-1';
+    const since = Number(rawSince);
+
+    if (
+      url.pathname !== '/ws' ||
+      (origin && !allowedWebSocketOrigins.includes(origin)) ||
+      matchId !== 'demo' ||
+      !Number.isSafeInteger(since) ||
+      since < -1
+    ) {
+      socket.destroy();
+      return;
+    }
+
+    wss.handleUpgrade(request, socket, head, (websocket) => {
+      wss.emit('connection', websocket, request);
+    });
+  } catch {
     socket.destroy();
-    return;
   }
-
-  wss.handleUpgrade(request, socket, head, (websocket) => {
-    wss.emit('connection', websocket, request);
-  });
 });
 
 const replayingSockets = new Set<WebSocket>();
