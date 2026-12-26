@@ -88,6 +88,7 @@ wss.on('connection', async (websocket, request) => {
 
       websocket.send(JSON.stringify({
         type: 'ball',
+        seq: ball.seq,
         matchId,
         ball: {
           seq: ball.seq,
@@ -241,6 +242,7 @@ async function generateBall() {
     // Broadcast only after the database transaction succeeds.
     const message = JSON.stringify({
       type: 'ball',
+      seq: result.ball.seq,
       matchId: 'demo',
       ball: {
         seq: result.ball.seq,
