@@ -1,5 +1,25 @@
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+
+
+type VoiceRecognition = {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: {
+    results: ArrayLike<ArrayLike<{ transcript: string }>>;
+  }) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+};
+
+type VoiceWindow = Window & {
+  SpeechRecognition?: new () => VoiceRecognition;
+  webkitSpeechRecognition?: new () => VoiceRecognition;
+};
 
 type LiveBall = {
   seq: number;
@@ -68,6 +88,20 @@ function App() {
   const [askQuestion, setAskQuestion] = useState('');
   const [askAnswer, setAskAnswer] = useState('');
   const [askBusy, setAskBusy] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [voiceError, setVoiceError] = useState('');
+  const [speaking, setSpeaking] = useState(false);
+  const [askFailed, setAskFailed] = useState(false);
+  const recognitionRef = useRef<VoiceRecognition | null>(null);
+
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.abort();
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [activeTab]);
 
 
   useEffect(() => {
@@ -226,10 +260,93 @@ function App() {
     return () => clearInterval(timer);
   }, []);
 
+
+  const speakQuestion = () => {
+    setVoiceError('');
+
+    if (listening) {
+      recognitionRef.current?.stop();
+      return;
+    }
+
+    const voiceWindow = window as VoiceWindow;
+    const Recognition = voiceWindow.SpeechRecognition
+      || voiceWindow.webkitSpeechRecognition;
+
+    if (!Recognition) {
+      setVoiceError('Voice input is unsupported here. Try Chrome or Edge, or type your question.');
+      return;
+    }
+
+    try {
+      const recognition = new Recognition();
+      recognition.lang = 'en-IN';
+      recognition.continuous = false;
+      recognition.interimResults = false;
+
+      recognition.onresult = (event) => {
+        const transcript = event.results[0][0].transcript;
+        setAskQuestion(transcript.trim().slice(0, 300));
+      };
+
+      recognition.onerror = (event) => {
+        setListening(false);
+        if (event.error === 'aborted') return;
+        setVoiceError(
+          event.error === 'not-allowed'
+            ? 'Microphone permission denied. Allow microphone access or type your question.'
+            : 'Voice recognition failed. Please try again or type your question.'
+        );
+      };
+
+      recognition.onend = () => {
+        setListening(false);
+        recognitionRef.current = null;
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+      setListening(true);
+    } catch {
+      setListening(false);
+      setVoiceError('Could not start the microphone.');
+    }
+  };
+
+  const listenToAnswer = () => {
+    setVoiceError('');
+
+    if (!('speechSynthesis' in window)) {
+      setVoiceError('Audio playback is unsupported in this browser.');
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+
+    if (speaking) {
+      setSpeaking(false);
+      return;
+    }
+
+    const speech = new SpeechSynthesisUtterance(askAnswer);
+    speech.lang = 'en-IN';
+    speech.rate = 0.95;
+    speech.onend = () => setSpeaking(false);
+    speech.onerror = () => setSpeaking(false);
+
+    setSpeaking(true);
+    window.speechSynthesis.speak(speech);
+  };
+
   const askTheMatch = async () => {
     if (!askQuestion.trim()) return;
 
+    setAskFailed(false);
     setAskBusy(true);
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+    }
     setAskAnswer('');
 
     try {
@@ -245,6 +362,7 @@ function App() {
 
       setAskAnswer(data.answer);
     } catch (error) {
+      setAskFailed(true);
       setAskAnswer(error instanceof Error ? error.message : 'Something went wrong. Please try again.');
     } finally {
       setAskBusy(false);
@@ -803,16 +921,49 @@ function App() {
 
             <button
               onClick={askTheMatch}
-              disabled={askBusy || askQuestion.trim().length < 3}
+              disabled={askBusy || listening || askQuestion.trim().length < 3}
               className="focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 mt-3 rounded-lg bg-emerald-400 px-5 py-3 text-sm font-bold text-[#07120e] disabled:opacity-50"
             >
               {askBusy ? 'Thinking...' : 'Ask the Match'}
             </button>
 
+
+            <button
+              type="button"
+              onClick={speakQuestion}
+              disabled={askBusy}
+              aria-pressed={listening}
+              className="mt-3 ml-2 rounded-lg border border-emerald-400/40 px-4 py-3 text-sm font-bold text-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:opacity-50"
+            >
+              {listening ? 'Stop listening' : 'Speak question'}
+            </button>
+
+            {listening && (
+              <p role="status" className="mt-2 text-sm text-emerald-300">
+                Listening... speak your match question.
+              </p>
+            )}
+
+            {voiceError && (
+              <p role="alert" className="mt-2 text-sm text-red-300">
+                {voiceError}
+              </p>
+            )}
+
             {askAnswer && (
               <div className="mt-5 rounded-xl border border-emerald-400/20 bg-emerald-400/10 p-4">
                 <h4 className="font-bold text-emerald-300">Match answer</h4>
                 <p role="status" className="mt-2 text-sm text-slate-200">{askAnswer}</p>
+                {!askFailed && (
+                  <button
+                    type="button"
+                    onClick={listenToAnswer}
+                    aria-pressed={speaking}
+                    className="mt-3 rounded-lg border border-emerald-400/40 px-4 py-2 text-sm font-bold text-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-400"
+                  >
+                    {speaking ? 'Stop audio' : 'Listen to answer'}
+                  </button>
+                )}
               </div>
             )}
           </section>
