@@ -3,10 +3,34 @@ import { createServer } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createApp } from './app.js';
 import { prisma } from './lib/prisma.js';
+import { requireAuth, requireAdmin } from './middleware/auth.js';
 
 const PORT = Number(process.env.PORT ?? 4000);
 
 const app = createApp();
+
+app.post('/api/matches/:id/simulate', requireAuth, requireAdmin, async (req, res) => {
+  if (req.params.id !== 'demo') {
+    return res.status(404).json({ error: 'Match not found' });
+  }
+
+  const result = await generateBall();
+
+  if (!result || result.status === 'busy') {
+    return res.status(409).json({ error: 'A ball is already being generated' });
+  }
+
+  if (result.status === 'failed') {
+    return res.status(500).json({ error: 'Could not generate a ball' });
+  }
+
+  return res.status(201).json({ status: 'ok', message: 'Ball generated successfully' });
+});
+
+app.use((_req, res) => {
+  res.status(404).json({ error: 'Not found' });
+});
+
 const server = createServer(app);
 const wss = new WebSocketServer({ noServer: true });
 
@@ -108,7 +132,7 @@ wss.on('connection', async (websocket, request) => {
 let generatingBall = false;
 
 async function generateBall() {
-  if (generatingBall) return;
+  if (generatingBall) return { status: 'busy' as const };
   generatingBall = true;
 
   try {
