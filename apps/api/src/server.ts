@@ -168,6 +168,41 @@ async function generateBall() {
         },
       });
 
+      const overFinished =
+        updatedInnings.legalBalls % 6 === 0 ||
+        updatedInnings.wickets >= 10 ||
+        updatedInnings.legalBalls >= 120;
+
+      if (overFinished) {
+        const overTotal = await tx.ball.aggregate({
+          where: { inningsId: innings.id, overNumber },
+          _sum: { runs: true },
+        });
+
+        const actualRuns = overTotal._sum.runs ?? 0;
+        const actualBucket = actualRuns <= 5 ? 0 : actualRuns <= 10 ? 1 : 2;
+        const bucketOrder = ['0-5', '6-10', '11+'];
+
+        const predictions = await tx.prediction.findMany({
+          where: { inningsId: innings.id, over: overNumber },
+        });
+
+        for (const prediction of predictions) {
+          const predictedBucket = bucketOrder.indexOf(prediction.bucket);
+          const points =
+            predictedBucket === actualBucket
+              ? 10
+              : Math.abs(predictedBucket - actualBucket) === 1
+                ? 3
+                : 0;
+
+          await tx.prediction.update({
+            where: { id: prediction.id },
+            data: { runs: points },
+          });
+        }
+      }
+
       return { ball, innings: updatedInnings, overNumber, ballNumber };
     });
 

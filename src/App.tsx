@@ -28,16 +28,46 @@ const initialScore: LiveScore = {
   overs: '0.0',
 };
 
-const tabs = ['Overview', 'Predictions', 'Leaderboard', 'Fan Chat'];
+type ChatMessage = {
+  id: string;
+  text: string;
+  createdAt: string;
+  user: { id: string; name: string };
+};
+
+type LeaderboardEntry = {
+  rank: number;
+  userId: string;
+  name: string;
+  points: number;
+};
+
+const tabs = ['Overview', 'Predictions', 'Leaderboard', 'Fan Chat', 'Ask the Match'];
 
 function App() {
   const [activeTab, setActiveTab] = useState('Overview');
   const [selectedBucket, setSelectedBucket] = useState('');
   const [predictionSubmitted, setPredictionSubmitted] = useState(false);
+  const [predictionBusy, setPredictionBusy] = useState(false);
+  const [predictionError, setPredictionError] = useState('');
 
   const [deliveries, setDeliveries] = useState<LiveBall[]>(initialDeliveries);
   const [score, setScore] = useState<LiveScore>(initialScore);
   const [connectionStatus, setConnectionStatus] = useState('Connecting');
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+
+  const [chatToken, setChatToken] = useState(() => localStorage.getItem('krikbuzz_token') || '');
+  const [chatEmail, setChatEmail] = useState('');
+  const [chatPassword, setChatPassword] = useState('');
+  const [chatName, setChatName] = useState('');
+  const [chatText, setChatText] = useState('');
+  const [chatError, setChatError] = useState('');
+  const [chatBusy, setChatBusy] = useState(false);
+  const [askQuestion, setAskQuestion] = useState('');
+  const [askAnswer, setAskAnswer] = useState('');
+  const [askBusy, setAskBusy] = useState(false);
+
 
   useEffect(() => {
     const API_BASE = 'https://urban-enigma-5vq9qv7rpjrxcvg49-4000.app.github.dev';
@@ -120,11 +150,177 @@ function App() {
         connect();
       });
 
-    return () => {
+  
+  return () => {
       disposed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       socket?.close();
     };
+  }, []);
+
+  const submitPrediction = async () => {
+    if (!chatToken || !selectedBucket) {
+      setPredictionError('Please log in before submitting a prediction.');
+      return;
+    }
+
+    setPredictionBusy(true);
+    setPredictionError('');
+
+    try {
+      const API_BASE = 'https://urban-enigma-5vq9qv7rpjrxcvg49-4000.app.github.dev';
+      const currentInnings = Math.max(1, ...deliveries.map((ball) => ball.innings));
+      const nextOver =
+        Math.floor(score.legalBalls / 6) + 1 +
+        (score.legalBalls % 6 === 0 ? 0 : 1);
+
+      const response = await fetch(`${API_BASE}/api/matches/demo/predictions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${chatToken}`,
+        },
+        body: JSON.stringify({
+          innings: currentInnings,
+          over: nextOver,
+          bucket: selectedBucket,
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not submit prediction');
+
+      setPredictionSubmitted(true);
+    } catch (error) {
+      setPredictionError(error instanceof Error ? error.message : 'Could not submit prediction');
+    } finally {
+      setPredictionBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    const API_BASE = 'https://urban-enigma-5vq9qv7rpjrxcvg49-4000.app.github.dev';
+
+    const loadLeaderboard = async () => {
+      try {
+        const response = await fetch(`${API_BASE}/api/matches/demo/leaderboard`);
+        if (!response.ok) throw new Error('Could not load leaderboard');
+        const data = await response.json();
+        setLeaderboard(data.leaderboard);
+      } catch (error) {
+        console.error('Leaderboard error:', error);
+      }
+    };
+
+    loadLeaderboard();
+    const timer = setInterval(loadLeaderboard, 5000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const askTheMatch = async () => {
+    if (!askQuestion.trim()) return;
+
+    setAskBusy(true);
+    setAskAnswer('');
+
+    try {
+      const API_BASE = 'https://urban-enigma-5vq9qv7rpjrxcvg49-4000.app.github.dev';
+      const response = await fetch(`${API_BASE}/api/matches/demo/ask`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: askQuestion.trim() }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not get an answer');
+
+      setAskAnswer(data.answer);
+    } catch (error) {
+      setAskAnswer(error instanceof Error ? error.message : 'Something went wrong. Please try again.');
+    } finally {
+      setAskBusy(false);
+    }
+  };
+
+  const sendChatMessage = async () => {
+    if (!chatText.trim() || !chatToken) return;
+
+    setChatBusy(true);
+    setChatError('');
+
+    try {
+      const API_BASE = 'https://urban-enigma-5vq9qv7rpjrxcvg49-4000.app.github.dev';
+      const response = await fetch(`${API_BASE}/api/matches/demo/chat`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${chatToken}`,
+        },
+        body: JSON.stringify({ text: chatText.trim() }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not send message');
+
+      setChatText('');
+      const history = await fetch(`${API_BASE}/api/matches/demo/chat`);
+      if (history.ok) {
+        const result = await history.json();
+        setChatMessages(result.messages);
+      }
+    } catch (error) {
+      setChatError(error instanceof Error ? error.message : 'Could not send message');
+    } finally {
+      setChatBusy(false);
+    }
+  };
+
+  const authenticateChat = async (mode: 'login' | 'signup') => {
+    setChatBusy(true);
+    setChatError('');
+
+    try {
+      const API_BASE = 'https://urban-enigma-5vq9qv7rpjrxcvg49-4000.app.github.dev';
+      const response = await fetch(`${API_BASE}/api/auth/${mode}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: chatEmail,
+          password: chatPassword,
+          ...(mode === 'signup' ? { name: chatName } : {}),
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Authentication failed');
+
+      localStorage.setItem('krikbuzz_token', data.token);
+      setChatToken(data.token);
+      setChatPassword('');
+    } catch (error) {
+      setChatError(error instanceof Error ? error.message : 'Authentication failed');
+    } finally {
+      setChatBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    const API_BASE = 'https://urban-enigma-5vq9qv7rpjrxcvg49-4000.app.github.dev';
+
+    const loadChat = async () => {
+      try {
+        const response = await fetch(`${API_BASE}/api/matches/demo/chat`);
+        if (!response.ok) throw new Error('Could not load chat');
+        const data = await response.json();
+        setChatMessages(data.messages);
+      } catch (error) {
+        console.error('Chat history error:', error);
+      }
+    };
+
+    loadChat();
+    const timer = setInterval(loadChat, 4000);
+    return () => clearInterval(timer);
   }, []);
 
   return (
@@ -422,17 +618,22 @@ function App() {
             </div>
 
             <button
-              disabled={!selectedBucket}
-              onClick={() => setPredictionSubmitted(true)}
+              disabled={!selectedBucket || predictionBusy || !chatToken}
+              onClick={submitPrediction}
               className="mt-5 w-full rounded-xl bg-emerald-400 px-5 py-3 font-black text-slate-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
             >
-              Submit prediction
+              {predictionBusy ? 'Submitting...' : 'Submit prediction'}
             </button>
+
+            {predictionError && (
+              <p className="mt-4 text-sm font-semibold text-red-400">
+                {predictionError}
+              </p>
+            )}
 
             {predictionSubmitted && (
               <p className="mt-4 text-sm font-semibold text-emerald-300">
-                Demo selection saved on this screen: {selectedBucket} runs.
-                Backend submission is not connected yet.
+                Prediction submitted successfully: {selectedBucket} runs.
               </p>
             )}
           </section>
@@ -441,23 +642,27 @@ function App() {
         {activeTab === 'Leaderboard' && (
           <section className="rounded-2xl border border-white/10 bg-[#111a2a] p-5 sm:p-7">
             <h3 className="text-xl font-black">Fan leaderboard</h3>
-            <p className="mt-1 text-sm text-slate-400">Demo rankings</p>
+            <p className="mt-1 text-sm text-slate-400">Live rankings from real predictions</p>
 
-            {['CricketKing', 'BoundaryHunter', 'SixMachine'].map(
-              (name, index) => (
+            {leaderboard.length === 0 ? (
+              <p className="mt-5 text-sm text-slate-400">
+                No points yet. Make a prediction and earn points!
+              </p>
+            ) : (
+              leaderboard.map((entry) => (
                 <div
-                  key={name}
+                  key={entry.userId}
                   className="mt-4 flex items-center justify-between rounded-xl bg-white/[0.04] p-4"
                 >
                   <span className="font-bold">
                     <span className="mr-3 text-emerald-400">
-                      #{index + 1}
+                      #{entry.rank}
                     </span>
-                    {name}
+                    {entry.name}
                   </span>
-                  <strong>{120 - index * 25} pts</strong>
+                  <strong>{entry.points} pts</strong>
                 </div>
-              ),
+              ))
             )}
           </section>
         )}
@@ -466,23 +671,138 @@ function App() {
           <section className="rounded-2xl border border-white/10 bg-[#111a2a] p-5 sm:p-7">
             <h3 className="text-xl font-black">Fan chat</h3>
             <p className="mt-1 text-sm text-slate-400">
-              Match conversation preview
+              Chat with other cricket fans
             </p>
 
+            {!chatToken ? (
+              <div className="mt-5 rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                <h4 className="font-bold">Join the conversation</h4>
+                <input
+                  value={chatName}
+                  onChange={(e) => setChatName(e.target.value)}
+                  placeholder="Your name (for signup)"
+                  className="mt-3 w-full rounded-lg border border-white/10 bg-[#080d18] px-4 py-3 text-sm text-white"
+                />
+                <input
+                  type="email"
+                  value={chatEmail}
+                  onChange={(e) => setChatEmail(e.target.value)}
+                  placeholder="Email address"
+                  className="mt-3 w-full rounded-lg border border-white/10 bg-[#080d18] px-4 py-3 text-sm text-white"
+                />
+                <input
+                  type="password"
+                  value={chatPassword}
+                  onChange={(e) => setChatPassword(e.target.value)}
+                  placeholder="Password (at least 8 characters)"
+                  className="mt-3 w-full rounded-lg border border-white/10 bg-[#080d18] px-4 py-3 text-sm text-white"
+                />
+                {chatError && (
+                  <p className="mt-3 text-sm text-red-400">{chatError}</p>
+                )}
+                <div className="mt-4 flex flex-wrap gap-3">
+                  <button
+                    onClick={() => authenticateChat('login')}
+                    disabled={chatBusy || !chatEmail || !chatPassword}
+                    className="rounded-lg bg-emerald-400 px-5 py-3 text-sm font-bold text-[#07120e] disabled:opacity-50"
+                  >
+                    Log in
+                  </button>
+                  <button
+                    onClick={() => authenticateChat('signup')}
+                    disabled={chatBusy || !chatName || !chatEmail || !chatPassword}
+                    className="rounded-lg border border-white/15 px-5 py-3 text-sm font-bold text-white disabled:opacity-50"
+                  >
+                    Sign up
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-5 flex items-center justify-between rounded-xl bg-emerald-400/10 p-4">
+                <p className="text-sm text-emerald-300">You're logged in and ready to chat.</p>
+                <button
+                  onClick={() => {
+                    localStorage.removeItem('krikbuzz_token');
+                    setChatToken('');
+                  }}
+                  className="text-sm font-bold text-slate-300 underline"
+                >
+                  Log out
+                </button>
+              </div>
+            )}
+
             <div className="mt-5 space-y-3">
-              <p className="rounded-xl bg-white/[0.05] p-4 text-sm">
-                <strong className="text-emerald-300">CricketFan:</strong>{' '}
-                What a shot! That six was huge!
-              </p>
-              <p className="rounded-xl bg-white/[0.05] p-4 text-sm">
-                <strong className="text-sky-300">CoverDrive:</strong>{' '}
-                India are building a great finish.
-              </p>
-              <p className="text-xs text-slate-500">
-                Chat is a preview. Sending and moderation will be connected
-                to the backend later.
-              </p>
+              {chatMessages.length === 0 ? (
+                <p className="text-sm text-slate-400">No messages yet. Be the first to join the conversation!</p>
+              ) : (
+                chatMessages.map((message) => (
+                  <p key={message.id} className="rounded-xl bg-white/[0.05] p-4 text-sm">
+                    <strong className="text-emerald-300">{message.user.name}:</strong>{' '}
+                    {message.text}
+                    <span className="mt-2 block text-xs text-slate-500">
+                      {new Date(message.createdAt).toLocaleTimeString()}
+                    </span>
+                  </p>
+                ))
+              )}
             </div>
+            {chatToken && (
+              <div className="mt-5">
+                <textarea
+                  value={chatText}
+                  onChange={(e) => setChatText(e.target.value)}
+                  placeholder="Write a message to cricket fans..."
+                  maxLength={500}
+                  rows={3}
+                  className="w-full rounded-xl border border-white/10 bg-[#080d18] p-4 text-sm text-white outline-none focus:border-emerald-400"
+                />
+                {chatError && (
+                  <p className="mt-2 text-sm text-red-400">{chatError}</p>
+                )}
+                <button
+                  onClick={sendChatMessage}
+                  disabled={chatBusy || !chatText.trim()}
+                  className="mt-3 rounded-lg bg-emerald-400 px-5 py-3 text-sm font-bold text-[#07120e] disabled:opacity-50"
+                >
+                  {chatBusy ? 'Sending...' : 'Send message'}
+                </button>
+              </div>
+            )}
+
+          </section>
+        )}
+
+        {activeTab === 'Ask the Match' && (
+          <section className="rounded-2xl border border-white/10 bg-[#111a2a] p-5 sm:p-7">
+            <h3 className="text-xl font-black">Ask the Match</h3>
+            <p className="mt-1 text-sm text-slate-400">
+              Ask questions about the live match using recorded match data.
+            </p>
+
+            <textarea
+              value={askQuestion}
+              onChange={(e) => setAskQuestion(e.target.value)}
+              placeholder="Example: What is the current score?"
+              maxLength={300}
+              rows={3}
+              className="mt-5 w-full rounded-xl border border-white/10 bg-[#080d18] p-4 text-sm text-white outline-none focus:border-emerald-400"
+            />
+
+            <button
+              onClick={askTheMatch}
+              disabled={askBusy || askQuestion.trim().length < 3}
+              className="mt-3 rounded-lg bg-emerald-400 px-5 py-3 text-sm font-bold text-[#07120e] disabled:opacity-50"
+            >
+              {askBusy ? 'Thinking...' : 'Ask the Match'}
+            </button>
+
+            {askAnswer && (
+              <div className="mt-5 rounded-xl border border-emerald-400/20 bg-emerald-400/10 p-4">
+                <h4 className="font-bold text-emerald-300">Match answer</h4>
+                <p className="mt-2 text-sm text-slate-200">{askAnswer}</p>
+              </div>
+            )}
           </section>
         )}
 
