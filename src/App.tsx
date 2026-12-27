@@ -323,14 +323,23 @@ function App() {
             if (
               ball.wickets > 0 &&
               ball.seq > lastSeq &&
+              'serviceWorker' in navigator &&
               'Notification' in window &&
               Notification.permission === 'granted'
             ) {
-              new Notification('WICKET! 🏏', {
-                body: `Wicket in innings ${ball.innings}, over ${ball.overNumber}.${ball.ballNumber}`,
-                icon: '/icon.svg',
-                tag: `wicket-${ball.seq}`,
-              });
+              navigator.serviceWorker.ready
+                .then((registration) =>
+                  registration.showNotification('WICKET! 🏏', {
+                    body: `Wicket in innings ${ball.innings}, over ${ball.overNumber}.${ball.ballNumber}`,
+                    icon: '/icon.svg',
+                    badge: '/icon.svg',
+                    tag: `wicket-${ball.seq}`,
+                    data: { url: '/' },
+                  })
+                )
+                .catch((error) => {
+                  console.error('Wicket notification failed:', error);
+                });
             }
           } else if (message.type === 'commentary') {
             updateCommentary(message.ball.seq, message.ball.commentary);
