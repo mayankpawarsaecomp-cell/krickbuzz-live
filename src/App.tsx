@@ -383,19 +383,54 @@ function App() {
 
       const oldSocket = socket;
       socket = null;
-      oldSocket?.close();
 
+      if (oldSocket) {
+        oldSocket.onclose = null;
+        oldSocket.close();
+      }
+
+      setOnline(false);
       setConnectionStatus('Offline');
+
+      const saved = loadSavedScorecard();
+
+      if (saved) {
+        setScore(saved.score);
+        setDeliveries(saved.deliveries);
+        setSavedAt(saved.savedAt);
+      }
     };
 
-    const handleOnline = () => {
+    const handleOnline = async () => {
+      setOnline(true);
+
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
         reconnectTimer = undefined;
       }
 
       setConnectionStatus('Connecting');
-      connect();
+
+      try {
+        const response = await fetch(
+          `${API_BASE}/api/matches/demo/balls`,
+          { cache: 'no-store' }
+        );
+
+        if (!response.ok) {
+          throw new Error('Could not refresh match history');
+        }
+
+        const data: { balls: LiveBall[] } = await response.json();
+
+        if (disposed) return;
+
+        mergeBalls(data.balls);
+      } catch (error) {
+        console.error('Could not refresh match history:', error);
+      }
+
+      if (!disposed) connect();
     };
 
     window.addEventListener('offline', handleOffline);
