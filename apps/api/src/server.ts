@@ -465,7 +465,7 @@ async function generatePendingCommentary() {
   try {
     const pending = await prisma.ball.findMany({
       where: { matchId: 'demo', commentary: null },
-      orderBy: { seq: 'desc' },
+      orderBy: { seq: 'asc' },
       take: 50,
       include: { innings: { select: { inningsNumber: true } } },
     });
@@ -675,7 +675,7 @@ async function startServer() {
   // Only the leader generates and saves commentary.
   setInterval(() => {
     if (engineLeader) void generatePendingCommentary();
-  }, 30000);
+  }, 5000);
 }
 
 startServer().catch((error) => {
