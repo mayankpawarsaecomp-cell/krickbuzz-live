@@ -1,0 +1,1 @@
+ALTER TABLE "Ball" ADD COLUMN "playerTracked" BOOLEAN NOT NULL DEFAULT false;

@@ -7,6 +7,7 @@ import { GoogleGenAI } from '@google/genai';
 import { createApp } from './app.js';
 import { sendWicketNotifications } from './routes/push.js';
 import { prisma } from './lib/prisma.js';
+import { loadPlayerScorecard } from './lib/player-scorecard.js';
 import { requireAuth, requireAdmin } from './middleware/auth.js';
 import { generateFallbackCommentary } from './lib/commentary.js';
 import {
@@ -209,6 +210,15 @@ wss.on('connection', async (websocket, request) => {
       lastSentSeq = ball.seq;
     }
 
+    try {
+      const scorecard = await loadPlayerScorecard(prisma, matchId);
+      if (scorecard && websocket.readyState === WebSocket.OPEN) {
+        websocket.send(JSON.stringify({ type: 'scorecard', scorecard }));
+      }
+    } catch (error) {
+      console.error('Could not load player scorecard:', error);
+    }
+
     const queued = (pendingMessages.get(websocket) ?? [])
       .map((message) => JSON.parse(message) as {
         type: string;
@@ -377,6 +387,7 @@ async function generateBall() {
           wickets,
           extras,
           commentary: null,
+          playerTracked: true,
         },
       });
 
@@ -427,7 +438,8 @@ async function generateBall() {
         }
       }
 
-      return { ball, innings: updatedInnings, overNumber, ballNumber };
+      const scorecard = await loadPlayerScorecard(tx, 'demo');
+      return { ball, innings: updatedInnings, overNumber, ballNumber, scorecard };
     });
 
     // Send background notifications only after a wicket is committed.
@@ -459,6 +471,7 @@ async function generateBall() {
         commentary: result.ball.commentary,
         createdAt: result.ball.createdAt.toISOString(),
       },
+      scorecard: result.scorecard,
       score: {
         runs: result.innings.runs,
         wickets: result.innings.wickets,
@@ -718,4 +731,3 @@ startServer().catch((error) => {
   console.error('Could not start Krikbuzz Live API:', error);
   process.exit(1);
 });
-

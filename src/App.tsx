@@ -1,5 +1,6 @@
 
 import { useEffect, useRef, useState } from 'react';
+import { PlayerScorecardView, type PlayerScorecard } from './PlayerScorecard';
 
 
 type VoiceRecognition = {
@@ -90,7 +91,16 @@ type LeaderboardEntry = {
 
 const tabs = ['Overview', 'Predictions', 'Leaderboard', 'Fan Chat', 'Ask the Match'];
 
+function loadPlayerCard(): PlayerScorecard | null {
+  try {
+    const raw = localStorage.getItem('krikbuzz_player_card_v1');
+    return raw ? JSON.parse(raw) as PlayerScorecard : null;
+  } catch { return null; }
+}
+
 function App() {
+  const [playerCard, setPlayerCard] = useState<PlayerScorecard | null>(loadPlayerCard);
+  const playerSeq = useRef(playerCard?.seq ?? -1);
   const [activeTab, setActiveTab] = useState('Overview');
   const [selectedBucket, setSelectedBucket] = useState('');
   const [predictionSubmitted, setPredictionSubmitted] = useState(false);
@@ -316,6 +326,14 @@ function App() {
         try {
           const message = JSON.parse(event.data);
 
+          if ((message.type === 'scorecard' || message.type === 'ball') && message.scorecard) {
+            const card = message.scorecard as PlayerScorecard;
+            if (card.seq >= playerSeq.current) {
+              playerSeq.current = card.seq;
+              setPlayerCard(card);
+              try { localStorage.setItem('krikbuzz_player_card_v1', JSON.stringify(card)); } catch { /* Storage may be unavailable. */ }
+            }
+          }
           if (message.type === 'ball') {
             const ball = message.ball as LiveBall;
             mergeBalls([ball]);
@@ -797,7 +815,7 @@ function App() {
           <div className="flex items-center justify-between border-b border-white/10 px-5 py-4 sm:px-8">
             <div>
               <p className="text-xs font-bold uppercase tracking-widest text-slate-400">
-                India vs Australia
+                {playerCard ? `${playerCard.battingTeam} batting · ${playerCard.bowlingTeam} bowling` : 'India vs Australia'}
               </p>
               <p className="mt-1 text-sm text-slate-300">
                 Demo innings · Live scoreboard
@@ -910,6 +928,8 @@ function App() {
 
 
 
+
+        {activeTab === 'Overview' && <div className="mb-6"><PlayerScorecardView card={playerCard} /></div>}
 
         {activeTab === 'Overview' && (
           <div className="grid gap-6 lg:grid-cols-[1.3fr_0.7fr]">

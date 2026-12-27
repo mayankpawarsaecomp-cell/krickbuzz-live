@@ -5,6 +5,7 @@ import cors from 'cors';
 import { healthRouter } from './routes/health.js';
 import { authRouter } from './routes/auth.js';
 import { prisma } from './lib/prisma.js';
+import { loadPlayerScorecard } from './lib/player-scorecard.js';
 import { requireAuth } from './middleware/auth.js';
 import pushRouter from './routes/push.js';
 
@@ -416,6 +417,17 @@ export function createApp() {
       return res.status(502).json({
         error: 'The AI assistant is temporarily unavailable. Please try again.',
       });
+    }
+  });
+
+  app.get('/api/matches/:id/scorecard', async (req, res) => {
+    try {
+      const scorecard = await loadPlayerScorecard(prisma, req.params.id);
+      if (!scorecard) return res.status(404).json({ error: 'Innings not found' });
+      return res.json({ scorecard });
+    } catch (error) {
+      console.error('Scorecard failed:', error);
+      return res.status(500).json({ error: 'Could not load scorecard' });
     }
   });
 

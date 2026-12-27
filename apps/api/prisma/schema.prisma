@@ -84,6 +84,7 @@ model Ball {
   ballNumber Int
   runs       Int
   wickets    Int      @default(0)
+  playerTracked Boolean @default(false)
   commentary String?
   extras     String? // null, "wide", "noball", or "bye"
   createdAt  DateTime @default(now())

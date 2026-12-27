@@ -6,6 +6,7 @@ the full-stack developer competition.
 ## Features
 
 - Live cricket scoreboard with runs, wickets, overs and run rate.
+- Player scorecard with batting and bowling teams, striker, non-striker and bowler figures.
 - Automatic demo match simulator running on a three-second interval.
 - Ball-by-ball feed with persistent delivery sequence numbers.
 - WebSocket updates with reconnection and missed-ball replay.
@@ -142,45 +143,42 @@ The admin success test also requires DATABASE_URL.
 These tests create test data and should be run against
 a development database, not a production database.
 
-## Observed Test Results
 
-- WebSocket reconnection: ordered replay without gaps or duplicates
-  in the observed test.
-- Broadcast latency: 451, 455, 447, 747 and 451 milliseconds
-  across five local samples.
-- Prediction validation: valid submission accepted,
-  duplicate and late submissions rejected.
-- Prediction scoring: adjacent bucket awarded three points.
-- Chat rate limiting: five accepted requests, sixth rejected.
-- AI moderation: friendly message accepted, threatening message rejected.
-- AI grounding: unsupported personal question refused.
-- Admin access: anonymous 401, fan 403, authorized admin 201.
-- Frontend and backend production builds passed.
+## Player scorecard
 
-## AI-Assisted Development
+The simulator uses fictional demo squads for India and Australia. Player
+figures are calculated from new tracked deliveries in sequence order.
+Existing deliveries have no recorded player identity and are excluded
+from player figures. Tracking can begin mid-innings after the migration.
+The scorecard is available on the Overview tab and survives reconnections
+through server snapshots. The last snapshot is cached for offline viewing.
 
-ChatGPT assisted with implementation, debugging, test scripts,
-accessibility improvements and documentation.
+GET /api/matches/:id/scorecard returns the current scorecard. New WebSocket
+ball messages include a scorecard, and connections receive a scorecard
+snapshot after replay.
 
-Gemini is used inside the application for commentary,
-moderation and grounded match Q&A.
+## Verification
 
-Development decisions were checked through compilation,
-API testing, database queries and browser previews.
+    npm test
+    npm run typecheck
+    npm run build
+    npm run build:api
 
-## Known Limitations
+## Migration
 
-- Free Gemini quotas limit continuous commentary coverage.
-- Commentary is asynchronous and may arrive after a delay.
-- The simulator and rate limiter currently use a single
-  backend instance.
-- Local latency measurements do not guarantee production latency.
-- Complete mobile and screen-reader testing remains pending.
-- Dependency audit reports four high-severity findings in the
-  Prisma configuration dependency chain. A breaking major
-  upgrade has been deferred pending compatibility testing.
-- Production hosting and continuous uptime remain to be verified.
+The player tracking migration adds a Boolean column with a false default.
+Generate the Prisma client after installing dependencies. Apply migrations
+to a development database before running the API:
 
-## Deployment
+    npm run db:generate --workspace @krikbuzz/api
+    npm run db:deploy --workspace @krikbuzz/api
 
-Production deployment is pending.
+For an existing deployment, review and apply the migration through your
+normal release process before starting the updated API. No backfill or
+seed is required. Do not run the seed against an existing live match.
+
+## Limitations
+
+Player statistics cover tracked deliveries only. The simulator uses fixed
+fictional squads and a fixed bowling rotation. It continues generating
+successive demo innings. AI commentary depends on provider availability.
