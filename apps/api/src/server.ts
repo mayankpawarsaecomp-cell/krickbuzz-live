@@ -105,13 +105,81 @@ wss.on('connection', async (websocket, request) => {
     const missedBalls = await prisma.ball.findMany({
       where: { matchId, seq: { gt: since } },
       orderBy: { seq: 'asc' },
-      include: { innings: { select: { inningsNumber: true } } },
+      include: {
+        innings: {
+          select: {
+            inningsNumber: true,
+            runs: true,
+            wickets: true,
+            legalBalls: true,
+          },
+        },
+      },
     });
+
+    const replayScores = new Map<
+      string,
+      { runs: number; wickets: number; legalBalls: number }
+    >();
+
+    const inningsIds = [...new Set(missedBalls.map((ball) => ball.inningsId))];
+
+    // Reconstruct each innings' score immediately before the replay starts.
+    if (since >= 0 && inningsIds.length > 0) {
+      const previousBalls = await prisma.ball.findMany({
+        where: {
+          matchId,
+          inningsId: { in: inningsIds },
+          seq: { lte: since },
+        },
+        orderBy: { seq: 'asc' },
+        select: {
+          inningsId: true,
+          runs: true,
+          wickets: true,
+          extras: true,
+        },
+      });
+
+      for (const ball of previousBalls) {
+        const score = replayScores.get(ball.inningsId) ?? {
+          runs: 0,
+          wickets: 0,
+          legalBalls: 0,
+        };
+
+        score.runs += ball.runs +
+          (ball.extras === 'wide' || ball.extras === 'noball' ? 1 : 0);
+        score.wickets += ball.wickets;
+
+        if (ball.extras !== 'wide' && ball.extras !== 'noball') {
+          score.legalBalls += 1;
+        }
+
+        replayScores.set(ball.inningsId, score);
+      }
+    }
 
     let lastSentSeq = since;
 
     for (const ball of missedBalls) {
       if (websocket.readyState !== WebSocket.OPEN) break;
+
+      const score = replayScores.get(ball.inningsId) ?? {
+        runs: 0,
+        wickets: 0,
+        legalBalls: 0,
+      };
+
+      score.runs += ball.runs +
+        (ball.extras === 'wide' || ball.extras === 'noball' ? 1 : 0);
+      score.wickets += ball.wickets;
+
+      if (ball.extras !== 'wide' && ball.extras !== 'noball') {
+        score.legalBalls += 1;
+      }
+
+      replayScores.set(ball.inningsId, score);
 
       websocket.send(JSON.stringify({
         type: 'ball',
@@ -127,6 +195,12 @@ wss.on('connection', async (websocket, request) => {
           extras: ball.extras,
           commentary: ball.commentary,
           createdAt: ball.createdAt.toISOString(),
+        },
+        score: {
+          runs: score.runs,
+          wickets: score.wickets,
+          legalBalls: score.legalBalls,
+          overs: `${Math.floor(score.legalBalls / 6)}.${score.legalBalls % 6}`,
         },
       }));
 
