@@ -5,6 +5,7 @@ import { GoogleGenAI } from '@google/genai';
 import { createApp } from './app.js';
 import { prisma } from './lib/prisma.js';
 import { requireAuth, requireAdmin } from './middleware/auth.js';
+import { generateFallbackCommentary } from './lib/commentary.js';
 import {
   calculateDelivery,
   calculatePredictionPoints,
@@ -328,82 +329,135 @@ let commentaryGenerating = false;
 let commentaryCooldownUntil = 0;
 
 async function generatePendingCommentary() {
-  if (
-    commentaryGenerating ||
-    Date.now() < commentaryCooldownUntil
-  ) return;
+  if (commentaryGenerating) return;
 
   commentaryGenerating = true;
 
   try {
     const pending = await prisma.ball.findMany({
       where: { matchId: 'demo', commentary: null },
-      orderBy: { seq: 'desc' },
+      orderBy: { seq: 'asc' },
       take: 10,
       include: { innings: { select: { inningsNumber: true } } },
     });
 
     if (pending.length === 0) return;
 
+    const generated = new Map<number, string>();
     const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      console.error('GEMINI_API_KEY is unavailable for ball commentary.');
-      return;
+
+    // Try Gemini only when configured and outside quota cooldown.
+    if (apiKey && Date.now() >= commentaryCooldownUntil) {
+      try {
+        const ai = new GoogleGenAI({ apiKey });
+
+        const deliveries = pending.map((ball) => ({
+          seq: ball.seq,
+          innings: ball.innings.inningsNumber,
+          over: ball.overNumber,
+          ball: ball.ballNumber,
+          runs: ball.runs,
+          wickets: ball.wickets,
+          extras: ball.extras,
+        }));
+
+        const response = await ai.models.generateContent({
+          model: 'gemini-3.5-flash-lite',
+          contents: [
+            'Write exactly one short, accurate cricket commentary line for each delivery.',
+            'Use only the supplied facts: innings, over, ball, runs, wickets and extras.',
+            'Never invent player names, teams, shots, fielding actions or match situations.',
+            'Do not say an over starts or ends unless that fact is explicitly provided.',
+            'Describe wickets only when wickets is greater than zero.',
+            'Do not describe a boundary unless runs explicitly confirms it.',
+            'Keep each line natural, varied and under 160 characters.',
+            'Return only a JSON array of objects with numeric seq and commentary string fields.',
+            `DELIVERIES: ${JSON.stringify(deliveries)}`,
+          ].join('\n\n'),
+        });
+
+        const raw = response.text?.trim() ?? '';
+        const cleaned = raw
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```$/, '');
+
+        const results: unknown = JSON.parse(cleaned);
+
+        if (!Array.isArray(results)) {
+          throw new Error('Gemini commentary response was not an array.');
+        }
+
+        for (const item of results) {
+          if (!item || typeof item !== 'object') continue;
+
+          const entry = item as {
+            seq?: unknown;
+            commentary?: unknown;
+          };
+
+          const seq = Number(entry.seq);
+          const validBall = pending.find((ball) => ball.seq === seq);
+
+          if (
+            !validBall ||
+            typeof entry.commentary !== 'string'
+          ) continue;
+
+          const commentary = entry.commentary.trim().slice(0, 160);
+
+          if (commentary) generated.set(seq, commentary);
+        }
+
+        console.log(`Gemini generated ${generated.size} commentary updates.`);
+      } catch (error) {
+        const details = error as { status?: number };
+        const message = error instanceof Error ? error.message : String(error);
+
+        if (
+          details.status === 429 ||
+          /RESOURCE_EXHAUSTED|quota exceeded/i.test(message)
+        ) {
+          const retryMatch = message.match(/"retryDelay"\s*:\s*"(\d+)s"/);
+          const retryMs = retryMatch
+            ? Number(retryMatch[1]) * 1000 + 30000
+            : 60 * 60 * 1000;
+
+          commentaryCooldownUntil = Date.now() + retryMs;
+
+          console.warn(
+            `Gemini quota reached. Using local commentary for approximately ${Math.ceil(retryMs / 60000)} minutes.`,
+          );
+        } else {
+          console.warn(
+            'Gemini commentary unavailable. Using local fallback.',
+            message,
+          );
+        }
+      }
+    } else if (!apiKey) {
+      console.warn('Gemini API key unavailable. Using local commentary.');
     }
 
-    const ai = new GoogleGenAI({ apiKey });
-
-    const deliveries = pending.map((ball) => ({
-      seq: ball.seq,
-      innings: ball.innings.inningsNumber,
-      over: ball.overNumber,
-      ball: ball.ballNumber,
-      runs: ball.runs,
-      wickets: ball.wickets,
-      extras: ball.extras,
-    }));
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.5-flash-lite',
-      contents: [
-        'Write exactly one short, accurate cricket commentary line for each delivery.',
-        'Use only the supplied facts: innings, over, ball, runs, wickets and extras.',
-        'Never invent player names, teams, shots, fielding actions or match situations.',
-        'Do not say an over starts or ends unless that fact is explicitly provided.',
-        'Describe wickets only when wickets is greater than zero.',
-        'Do not describe a boundary unless runs explicitly confirms it.',
-        'Keep each line natural, varied and under 160 characters.',
-        'Return only a JSON array of objects with numeric seq and commentary string fields.',
-        `DELIVERIES: ${JSON.stringify(deliveries)}`,
-      ].join('\n\n'),
-    });
-
-    const raw = response.text?.trim() ?? '';
-    const cleaned = raw
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/, '');
-
-    const results = JSON.parse(cleaned) as {
-      seq: number;
-      commentary: string;
-    }[];
-
-    if (!Array.isArray(results)) {
-      throw new Error('Gemini commentary response was not an array.');
-    }
-
+    // Fill missing AI responses using deterministic local commentary.
     let savedCount = 0;
-    for (const item of results) {
-      const seq = Number(item.seq);
-      const validBall = pending.find((ball) => ball.seq === seq);
-      if (!validBall || typeof item.commentary !== 'string') continue;
+    let fallbackCount = 0;
 
-      const commentary = item.commentary.trim().slice(0, 160);
-      if (!commentary) continue;
+    for (const ball of pending) {
+      let commentary = generated.get(ball.seq);
+
+      if (!commentary) {
+        commentary = generateFallbackCommentary({
+          runs: ball.runs,
+          wickets: ball.wickets,
+          extras: ball.extras,
+        });
+
+        fallbackCount++;
+      }
 
       const updated = await prisma.ball.updateMany({
         where: {
-          seq,
+          seq: ball.seq,
           matchId: 'demo',
           commentary: null,
         },
@@ -411,12 +465,13 @@ async function generatePendingCommentary() {
       });
 
       if (updated.count === 0) continue;
-      savedCount += updated.count;
+
+      savedCount++;
 
       const message = JSON.stringify({
         type: 'commentary',
         matchId: 'demo',
-        ball: { seq: item.seq, commentary },
+        ball: { seq: ball.seq, commentary },
       });
 
       for (const [websocket, matchId] of viewerMatches) {
@@ -432,28 +487,11 @@ async function generatePendingCommentary() {
       }
     }
 
-    console.log(`Gemini returned ${results.length} items; saved ${savedCount} commentary updates.`);
+    console.log(
+      `Commentary saved: ${savedCount} total, ${fallbackCount} fallback generated.`,
+    );
   } catch (error) {
-    const details = error as { status?: number };
-    const message = error instanceof Error ? error.message : String(error);
-
-    if (
-      details.status === 429 ||
-      /RESOURCE_EXHAUSTED|quota exceeded/i.test(message)
-    ) {
-      const retryMatch = message.match(/"retryDelay"\s*:\s*"(\d+)s"/);
-      const retryMs = retryMatch
-        ? Number(retryMatch[1]) * 1000 + 30000
-        : 60 * 60 * 1000;
-
-      commentaryCooldownUntil = Date.now() + retryMs;
-
-      console.warn(
-        `Gemini quota reached. Commentary paused for approximately ${Math.ceil(retryMs / 60000)} minutes. Live scoring continues.`
-      );
-    } else {
-      console.error('Could not generate AI ball commentary:', error);
-    }
+    console.error('Could not generate ball commentary:', error);
   } finally {
     commentaryGenerating = false;
   }
