@@ -5,7 +5,9 @@ import jwt from 'jsonwebtoken';
 import { prisma } from '../src/lib/prisma.js';
 import { createApp } from '../src/app.js';
 
-const enabled = process.env.RUN_DB_INTEGRATION_TESTS === 'true';
+const enabled =
+  process.env.RUN_DB_INTEGRATION_TESTS === 'true' ||
+  Boolean(process.env.DATABASE_URL);
 const describeDatabase = describe.runIf(enabled);
 
 const SECRET = 'postgres-integration-test-secret-at-least-32';

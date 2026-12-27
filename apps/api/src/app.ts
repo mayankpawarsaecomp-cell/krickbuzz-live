@@ -15,7 +15,7 @@ export function createApp() {
 
   const allowedOrigins = (
     process.env.FRONTEND_ORIGINS ??
-    'https://urban-enigma-5vq9qv7rpjrxcvg49-4173.app.github.dev,http://localhost:5173'
+    'https://urban-enigma-5vq9qv7rpjrxcvg49-5173.app.github.dev,https://urban-enigma-5vq9qv7rpjrxcvg49-4173.app.github.dev,http://localhost:5173'
   ).split(',').map((origin) => origin.trim()).filter(Boolean);
 
   app.use(cors({

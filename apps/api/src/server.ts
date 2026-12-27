@@ -1,3 +1,4 @@
+import 'dotenv/config';
 
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
@@ -47,7 +48,7 @@ const viewerMatches = new Map<WebSocket, string>();
 
 const allowedWebSocketOrigins = (
   process.env.FRONTEND_ORIGINS ??
-  'https://urban-enigma-5vq9qv7rpjrxcvg49-4173.app.github.dev,http://localhost:5173'
+  'https://urban-enigma-5vq9qv7rpjrxcvg49-5173.app.github.dev,https://urban-enigma-5vq9qv7rpjrxcvg49-4173.app.github.dev,http://localhost:5173'
 ).split(',').map((origin) => origin.trim()).filter(Boolean);
 
 server.on('upgrade', (request, socket, head) => {
@@ -431,13 +432,15 @@ async function generateBall() {
 
     // Send background notifications only after a wicket is committed.
     if (result.ball.wickets > 0) {
-      await sendWicketNotifications(
+      void sendWicketNotifications(
         result.innings.inningsNumber,
         result.innings.runs,
         result.innings.wickets,
         result.overNumber,
         result.ballNumber,
-      );
+      ).catch((error) => {
+        console.error('Wicket notification failed:', error);
+      });
     }
 
     // Broadcast only after the database transaction succeeds.
