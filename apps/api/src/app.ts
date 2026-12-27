@@ -1,3 +1,4 @@
+import { moderateLocally } from './lib/moderation.js';
 import express from 'express';
 import { GoogleGenAI } from '@google/genai';
 import cors from 'cors';
@@ -167,17 +168,7 @@ export function createApp() {
       } catch (error) {
         console.warn('Using limited local chat moderation:', error);
 
-        const normalized = text.trim().toLowerCase();
-
-        const containsPersonalInfo =
-          /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(text) ||
-          /(?:\+?\d[\d\s().-]{8,}\d)/.test(text);
-
-        const containsThreat =
-          /\b(?:i will|i am going to|i'm going to|im going to)\s+(?:kill|hurt|attack|rape|shoot|bomb)\b/i.test(normalized);
-
-        moderationDecision =
-          containsPersonalInfo || containsThreat ? 'BLOCK' : 'ALLOW';
+        moderationDecision = moderateLocally(text);
       }
 
       if (moderationDecision === 'BLOCK') {
