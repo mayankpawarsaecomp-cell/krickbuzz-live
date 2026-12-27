@@ -330,6 +330,27 @@ async function generateBall() {
         throw new Error('Demo innings not found. Run the database seed first.');
       }
 
+      // Use the same row lock as prediction submissions. This makes
+      // delivery creation and prediction locking mutually exclusive.
+      const lockedInnings = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id"
+        FROM "Innings"
+        WHERE "id" = ${innings.id}
+        FOR UPDATE
+      `;
+
+      if (lockedInnings.length === 0) {
+        throw new Error('Could not lock the active innings.');
+      }
+
+      innings = await tx.innings.findUnique({
+        where: { id: innings.id },
+      });
+
+      if (!innings) {
+        throw new Error('Active innings disappeared during delivery creation.');
+      }
+
       if (innings.legalBalls >= 120 || innings.wickets >= 10) {
         innings = await tx.innings.create({
           data: {

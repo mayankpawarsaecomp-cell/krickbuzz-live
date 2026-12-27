@@ -58,6 +58,19 @@ export function createApp() {
 
     try {
       const prediction = await prisma.$transaction(async (tx) => {
+        // Serialize prediction submissions against ball generation.
+        const locked = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id"
+          FROM "Innings"
+          WHERE "matchId" = ${req.params.id}
+            AND "inningsNumber" = ${innings}
+          FOR UPDATE
+        `;
+
+        if (locked.length === 0) {
+          throw new Error('INNINGS_NOT_AVAILABLE');
+        }
+
         const currentInnings = await tx.innings.findUnique({
           where: {
             matchId_inningsNumber: {
@@ -72,9 +85,24 @@ export function createApp() {
           throw new Error('INNINGS_NOT_AVAILABLE');
         }
 
-        const nextOver =
-          Math.floor(currentInnings.legalBalls / 6) + 1 +
-          (currentInnings.legalBalls % 6 === 0 ? 0 : 1);
+        // The next legal-ball over may already have started with a wide
+        // or no-ball. Legal-ball count alone cannot detect that.
+        const firstUnfinishedOver =
+          Math.floor(currentInnings.legalBalls / 6) + 1;
+
+        const startedDelivery = await tx.ball.findFirst({
+          where: {
+            inningsId: currentInnings.id,
+            overNumber: firstUnfinishedOver,
+          },
+          select: { id: true },
+        });
+
+        if (startedDelivery) {
+          throw new Error('OVER_ALREADY_STARTED_OR_NOT_NEXT');
+        }
+
+        const nextOver = firstUnfinishedOver;
 
         if (over !== nextOver) {
           throw new Error('OVER_ALREADY_STARTED_OR_NOT_NEXT');
@@ -90,7 +118,7 @@ export function createApp() {
             runs: 0,
           },
         });
-      }, { isolationLevel: 'Serializable' });
+      }, { isolationLevel: 'ReadCommitted' });
 
       return res.status(201).json({ prediction });
     } catch (error) {
