@@ -241,7 +241,21 @@ function App() {
           const message = JSON.parse(event.data);
 
           if (message.type === 'ball') {
-            mergeBalls([message.ball as LiveBall]);
+            const ball = message.ball as LiveBall;
+            mergeBalls([ball]);
+
+            if (
+              ball.wickets > 0 &&
+              ball.seq > lastSeq &&
+              'Notification' in window &&
+              Notification.permission === 'granted'
+            ) {
+              new Notification('WICKET! 🏏', {
+                body: `Wicket in innings ${ball.innings}, over ${ball.overNumber}.${ball.ballNumber}`,
+                icon: '/icon.svg',
+                tag: `wicket-${ball.seq}`,
+              });
+            }
           } else if (message.type === 'commentary') {
             updateCommentary(message.ball.seq, message.ball.commentary);
           }
@@ -821,6 +835,16 @@ function App() {
 
             <section className="rounded-2xl border border-white/10 bg-[#111a2a] p-5 sm:p-6">
               <h3 className="text-lg font-black">Match pulse</h3>
+              <button
+                onClick={async () => {
+                  if ('Notification' in window) {
+                    await Notification.requestPermission();
+                  }
+                }}
+                className="mt-3 rounded-lg bg-emerald-400 px-4 py-2 font-bold text-slate-950"
+              >
+                Enable wicket alerts
+              </button>
               <p className="mt-1 text-xs text-slate-400">
                 A quick look at the live demo
               </p>
