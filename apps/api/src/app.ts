@@ -6,6 +6,7 @@ import { healthRouter } from './routes/health.js';
 import { authRouter } from './routes/auth.js';
 import { prisma } from './lib/prisma.js';
 import { requireAuth } from './middleware/auth.js';
+import pushRouter from './routes/push.js';
 
 const chatRateLimits = new Map<string, number[]>();
 
@@ -29,6 +30,7 @@ export function createApp() {
 
   app.use('/api/health', healthRouter);
   app.use('/api/auth', authRouter);
+  app.use('/api/push', pushRouter);
 
   app.get('/api/matches', async (_req, res) => {
     try {

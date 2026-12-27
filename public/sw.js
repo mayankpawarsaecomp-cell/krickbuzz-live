@@ -56,3 +56,50 @@ self.addEventListener('fetch', event => {
     })
   );
 });
+
+// Display wicket notifications when the app is in the background.
+self.addEventListener('push', (event) => {
+  let data = {};
+
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = { title: 'Krikbuzz Live', body: 'A new match update is available.' };
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(
+      data.title || 'Krikbuzz Live',
+      {
+        body: data.body || 'A wicket has fallen!',
+        icon: '/icon.svg',
+        badge: '/icon.svg',
+        tag: data.tag || 'krikbuzz-wicket',
+        data: { url: data.url || '/' },
+        vibrate: [200, 100, 200],
+      }
+    )
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+
+  const target = new URL(
+    event.notification.data?.url || '/',
+    self.location.origin
+  ).href;
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      .then((clients) => {
+        const existing = clients.find((client) => client.url.startsWith(self.location.origin));
+
+        if (existing) {
+          return existing.focus();
+        }
+
+        return self.clients.openWindow(target);
+      })
+  );
+});

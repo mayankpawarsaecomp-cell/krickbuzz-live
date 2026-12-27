@@ -27,6 +27,7 @@ model User {
 
   predictions  Prediction[]
   chatMessages ChatMessage[]
+  pushSubscriptions PushSubscription[]
 }
 
 // `role` is limited to these two values at the database level.
@@ -137,4 +138,19 @@ model EngineLease {
   owner     String
   expiresAt DateTime
   updatedAt DateTime @updatedAt
+}
+
+
+// Browser subscriptions for background wicket notifications.
+model PushSubscription {
+  id        String   @id @default(uuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }

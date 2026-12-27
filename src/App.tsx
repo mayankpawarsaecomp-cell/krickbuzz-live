@@ -119,6 +119,9 @@ function App() {
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
 
   const [chatToken, setChatToken] = useState(() => localStorage.getItem('krikbuzz_token') || '');
+  const [pushStatus, setPushStatus] = useState('');
+  const [pushBusy, setPushBusy] = useState(false);
+
   const [chatEmail, setChatEmail] = useState('');
   const [chatPassword, setChatPassword] = useState('');
   const [chatName, setChatName] = useState('');
@@ -133,6 +136,79 @@ function App() {
   const [speaking, setSpeaking] = useState(false);
   const [askFailed, setAskFailed] = useState(false);
   const recognitionRef = useRef<VoiceRecognition | null>(null);
+
+  const enableWicketAlerts = async () => {
+    if (!chatToken) {
+      setPushStatus('Please log in first.');
+      return;
+    }
+
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+      setPushStatus('Push notifications are not supported by this browser.');
+      return;
+    }
+
+    setPushBusy(true);
+    setPushStatus('');
+
+    try {
+      const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+
+      const permission = await Notification.requestPermission();
+
+      if (permission !== 'granted') {
+        throw new Error('Notification permission was not granted.');
+      }
+
+      const registration = await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
+
+      const keyResponse = await fetch(`${API_BASE}/api/push/public-key`);
+
+      if (!keyResponse.ok) {
+        throw new Error('Could not retrieve notification public key.');
+      }
+
+      const { publicKey } = await keyResponse.json();
+
+      const padding = '='.repeat((4 - publicKey.length % 4) % 4);
+      const base64 = (publicKey + padding)
+        .replace(/-/g, '+')
+        .replace(/_/g, '/');
+
+      const rawKey = Uint8Array.from(
+        atob(base64),
+        (character) => character.charCodeAt(0)
+      );
+
+      const subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: rawKey as BufferSource,
+      });
+
+      const response = await fetch(`${API_BASE}/api/push/subscribe`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${chatToken}`,
+        },
+        body: JSON.stringify(subscription),
+      });
+
+      if (!response.ok) {
+        throw new Error('Could not save notification subscription.');
+      }
+
+      setPushStatus('Wicket alerts enabled successfully!');
+    } catch (error) {
+      setPushStatus(
+        error instanceof Error ? error.message : 'Could not enable alerts.'
+      );
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
 
   useEffect(() => {
     return () => {
@@ -622,6 +698,31 @@ function App() {
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
+
+      <section className="mx-auto mb-5 max-w-7xl px-4 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-400/20 bg-emerald-400/5 p-4">
+          <div>
+            <p className="font-bold text-white">Wicket alerts</p>
+            <p className="mt-1 text-xs text-slate-400">
+              Get notified when a wicket falls, even in the background.
+            </p>
+            {pushStatus && (
+              <p role="status" className="mt-2 text-xs text-emerald-300">
+                {pushStatus}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={enableWicketAlerts}
+            disabled={pushBusy || !chatToken}
+            className="rounded-xl bg-emerald-400 px-4 py-3 text-sm font-black text-slate-950 disabled:opacity-40"
+          >
+            {pushBusy ? 'Enabling...' : 'Enable Wicket Alerts'}
+          </button>
+        </div>
+      </section>
+
         {(!online || connectionStatus !== 'Connected') && (
           <div role="status" className="my-4 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-200">
             <p className="font-bold">

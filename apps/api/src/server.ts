@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI } from '@google/genai';
 import { createApp } from './app.js';
+import { sendWicketNotifications } from './routes/push.js';
 import { prisma } from './lib/prisma.js';
 import { requireAuth, requireAdmin } from './middleware/auth.js';
 import { generateFallbackCommentary } from './lib/commentary.js';
@@ -427,6 +428,17 @@ async function generateBall() {
 
       return { ball, innings: updatedInnings, overNumber, ballNumber };
     });
+
+    // Send background notifications only after a wicket is committed.
+    if (result.ball.wickets > 0) {
+      await sendWicketNotifications(
+        result.innings.inningsNumber,
+        result.innings.runs,
+        result.innings.wickets,
+        result.overNumber,
+        result.ballNumber,
+      );
+    }
 
     // Broadcast only after the database transaction succeeds.
     const message = JSON.stringify({
