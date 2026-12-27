@@ -325,9 +325,13 @@ async function generateBall() {
 
 
 let commentaryGenerating = false;
+let commentaryCooldownUntil = 0;
 
 async function generatePendingCommentary() {
-  if (commentaryGenerating) return;
+  if (
+    commentaryGenerating ||
+    Date.now() < commentaryCooldownUntil
+  ) return;
 
   commentaryGenerating = true;
 
@@ -430,7 +434,26 @@ async function generatePendingCommentary() {
 
     console.log(`Gemini returned ${results.length} items; saved ${savedCount} commentary updates.`);
   } catch (error) {
-    console.error('Could not generate AI ball commentary:', error);
+    const details = error as { status?: number };
+    const message = error instanceof Error ? error.message : String(error);
+
+    if (
+      details.status === 429 ||
+      /RESOURCE_EXHAUSTED|quota exceeded/i.test(message)
+    ) {
+      const retryMatch = message.match(/"retryDelay"\s*:\s*"(\d+)s"/);
+      const retryMs = retryMatch
+        ? Number(retryMatch[1]) * 1000 + 30000
+        : 60 * 60 * 1000;
+
+      commentaryCooldownUntil = Date.now() + retryMs;
+
+      console.warn(
+        `Gemini quota reached. Commentary paused for approximately ${Math.ceil(retryMs / 60000)} minutes. Live scoring continues.`
+      );
+    } else {
+      console.error('Could not generate AI ball commentary:', error);
+    }
   } finally {
     commentaryGenerating = false;
   }
