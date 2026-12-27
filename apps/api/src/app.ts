@@ -142,6 +142,10 @@ export function createApp() {
       let moderationDecision = '';
 
       try {
+        if (!process.env.GEMINI_API_KEY) {
+          throw new Error('Gemini API key unavailable');
+        }
+
         const ai = new GoogleGenAI({
           apiKey: process.env.GEMINI_API_KEY,
         });
@@ -161,10 +165,19 @@ export function createApp() {
 
         moderationDecision = moderation.text?.trim().toUpperCase() ?? '';
       } catch (error) {
-        console.error('Chat moderation failed:', error);
-        return res.status(503).json({
-          error: 'Chat moderation is temporarily unavailable. Please try again.',
-        });
+        console.warn('Using limited local chat moderation:', error);
+
+        const normalized = text.trim().toLowerCase();
+
+        const containsPersonalInfo =
+          /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(text) ||
+          /(?:\+?\d[\d\s().-]{8,}\d)/.test(text);
+
+        const containsThreat =
+          /\b(?:i will|i am going to|i'm going to|im going to)\s+(?:kill|hurt|attack|rape|shoot|bomb)\b/i.test(normalized);
+
+        moderationDecision =
+          containsPersonalInfo || containsThreat ? 'BLOCK' : 'ALLOW';
       }
 
       if (moderationDecision === 'BLOCK') {
@@ -267,10 +280,6 @@ export function createApp() {
         });
       }
 
-      if (!process.env.GEMINI_API_KEY) {
-        return res.status(503).json({ error: 'Gemini API key is not configured' });
-      }
-
       const match = await prisma.match.findUnique({
         where: { id: req.params.id },
         include: {
@@ -313,30 +322,74 @@ export function createApp() {
         recentDeliveries: recentBalls.reverse(),
       };
 
-      const ai = new GoogleGenAI({
-        apiKey: process.env.GEMINI_API_KEY,
-      });
+      const localAnswer = () => {
+        const q = question.trim().toLowerCase();
 
-      const result = await ai.models.generateContent({
-        model: 'gemini-3.5-flash-lite',
-        contents: [
-          'You are Ask the Match, a cricket match assistant.',
-          'Answer the fan question using ONLY the supplied match data.',
-          'Never invent players, events, statistics, or outcomes.',
-          'If the data does not contain the answer, clearly say that there is not enough recorded data.',
-          'Keep the answer concise, friendly, and understandable.',
-          `MATCH DATA: ${JSON.stringify(matchContext)}`,
-          `FAN QUESTION: ${question.trim()}`,
-        ].join('\n\n'),
-      });
+        if (/\b(recent|last|previous)\b.*\b(ball|delivery|over)\b|\b(last|recent)\s+\d+\b/.test(q)) {
+          if (recentBalls.length === 0) {
+            return 'No recent deliveries are available yet.';
+          }
 
-      const answer = result.text?.trim();
+          return 'Recent deliveries: ' + recentBalls.map((ball) =>
+            `${ball.overNumber}.${ball.ballNumber}: ${ball.runs} run(s)` +
+            (ball.wickets ? ', wicket' : '') +
+            (ball.extras ? `, ${ball.extras}` : '')
+          ).join('; ');
+        }
 
-      if (!answer) {
-        return res.status(502).json({ error: 'Gemini returned an empty answer. Please try again.' });
+        if (/\b(over|overs|legal balls|deliveries)\b/.test(q)) {
+          return `The current innings is at ${overs} overs, with ${innings.legalBalls} legal deliveries.`;
+        }
+
+        if (/\b(wicket|wickets)\b/.test(q)) {
+          return `The current score is ${innings.runs}/${innings.wickets} after ${overs} overs.`;
+        }
+
+        if (/\b(score|runs|run rate|how many runs)\b/.test(q)) {
+          return `The current score is ${innings.runs}/${innings.wickets} after ${overs} overs in innings ${innings.inningsNumber}.`;
+        }
+
+        if (/\b(status|match|innings)\b/.test(q)) {
+          return `${match.name}: ${match.status}. Innings ${innings.inningsNumber} is at ${innings.runs}/${innings.wickets} after ${overs} overs.`;
+        }
+
+        return `I can currently report the live score: ${innings.runs}/${innings.wickets} after ${overs} overs. I can also provide recent delivery information.`;
+      };
+
+      if (!process.env.GEMINI_API_KEY) {
+        return res.json({ answer: localAnswer(), source: 'local' });
       }
 
-      return res.json({ answer, source: 'gemini' });
+      try {
+        const ai = new GoogleGenAI({
+          apiKey: process.env.GEMINI_API_KEY,
+        });
+
+        const result = await ai.models.generateContent({
+          model: 'gemini-3.5-flash-lite',
+          contents: [
+            'You are Ask the Match, a cricket match assistant.',
+            'Answer the fan question using ONLY the supplied match data.',
+            'Never invent players, events, statistics, or outcomes.',
+            'If the data does not contain the answer, clearly say that there is not enough recorded data.',
+            'Keep the answer concise, friendly, and understandable.',
+            `MATCH DATA: ${JSON.stringify(matchContext)}`,
+            `FAN QUESTION: ${question.trim()}`,
+          ].join('\n\n'),
+        });
+
+        const answer = result.text?.trim();
+
+        if (answer) {
+          return res.json({ answer, source: 'gemini' });
+        }
+
+        console.warn('Gemini returned an empty answer. Using local fallback.');
+      } catch (error) {
+        console.warn('Ask the Match Gemini unavailable. Using local fallback:', error);
+      }
+
+      return res.json({ answer: localAnswer(), source: 'local' });
     } catch (error) {
       console.error('Ask the Match Gemini error:', error);
       return res.status(502).json({
