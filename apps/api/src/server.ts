@@ -1,5 +1,6 @@
 
 import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI } from '@google/genai';
 import { createApp } from './app.js';
@@ -162,6 +163,47 @@ wss.on('connection', async (websocket, request) => {
   });
 });
 
+const engineOwnerId = randomUUID();
+const ENGINE_LEASE_ID = 'demo-scoring';
+let engineLeader = false;
+
+async function refreshEngineLease() {
+  try {
+    const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO "EngineLease" ("id", "owner", "expiresAt", "updatedAt")
+      VALUES (
+        ${ENGINE_LEASE_ID},
+        ${engineOwnerId},
+        NOW() + INTERVAL '15 seconds',
+        NOW()
+      )
+      ON CONFLICT ("id") DO UPDATE
+      SET
+        "owner" = EXCLUDED."owner",
+        "expiresAt" = EXCLUDED."expiresAt",
+        "updatedAt" = NOW()
+      WHERE "EngineLease"."expiresAt" <= NOW()
+         OR "EngineLease"."owner" = EXCLUDED."owner"
+      RETURNING "id"
+    `;
+
+    const wasLeader = engineLeader;
+    engineLeader = rows.length > 0;
+
+    if (engineLeader && !wasLeader) {
+      console.log('This API instance acquired scoring leadership.');
+      void generatePendingCommentary();
+    }
+
+    if (!engineLeader && wasLeader) {
+      console.warn('Scoring leadership lost. Stopping background generation.');
+    }
+  } catch (error) {
+    engineLeader = false;
+    console.error('Could not renew scoring lease:', error);
+  }
+}
+
 let generatingBall = false;
 
 async function generateBall() {
@@ -187,6 +229,19 @@ async function generateBall() {
 
     // Save the delivery and score together in one database transaction.
     const result = await prisma.$transaction(async (tx) => {
+      const lease = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id"
+        FROM "EngineLease"
+        WHERE "id" = ${ENGINE_LEASE_ID}
+          AND "owner" = ${engineOwnerId}
+          AND "expiresAt" > NOW()
+        FOR UPDATE
+      `;
+
+      if (lease.length === 0) {
+        throw new Error('Scoring lease lost before delivery creation.');
+      }
+
       const match = await tx.match.update({
         where: { id: 'demo' },
         data: { lastBallSeq: { increment: 1 } },
@@ -329,15 +384,15 @@ let commentaryGenerating = false;
 let commentaryCooldownUntil = 0;
 
 async function generatePendingCommentary() {
-  if (commentaryGenerating) return;
+  if (!engineLeader || commentaryGenerating) return;
 
   commentaryGenerating = true;
 
   try {
     const pending = await prisma.ball.findMany({
       where: { matchId: 'demo', commentary: null },
-      orderBy: { seq: 'asc' },
-      take: 10,
+      orderBy: { seq: 'desc' },
+      take: 50,
       include: { innings: { select: { inningsNumber: true } } },
     });
 
@@ -455,13 +510,26 @@ async function generatePendingCommentary() {
         fallbackCount++;
       }
 
-      const updated = await prisma.ball.updateMany({
-        where: {
-          seq: ball.seq,
-          matchId: 'demo',
-          commentary: null,
-        },
-        data: { commentary },
+      const updated = await prisma.$transaction(async (tx) => {
+        const lease = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id"
+          FROM "EngineLease"
+          WHERE "id" = ${ENGINE_LEASE_ID}
+            AND "owner" = ${engineOwnerId}
+            AND "expiresAt" > NOW()
+          FOR UPDATE
+        `;
+
+        if (lease.length === 0) return { count: 0 };
+
+        return tx.ball.updateMany({
+          where: {
+            seq: ball.seq,
+            matchId: 'demo',
+            commentary: null,
+          },
+          data: { commentary },
+        });
       });
 
       if (updated.count === 0) continue;
@@ -517,12 +585,22 @@ async function startServer() {
     );
   });
 
+  // Acquire leadership before starting background jobs.
+  await refreshEngineLease();
+
+  // Renew leadership every five seconds.
   setInterval(() => {
-    void generateBall();
+    void refreshEngineLease();
+  }, 5000);
+
+  // Only the current leader generates deliveries.
+  setInterval(() => {
+    if (engineLeader) void generateBall();
   }, 3000);
 
+  // Only the leader generates and saves commentary.
   setInterval(() => {
-    void generatePendingCommentary();
+    if (engineLeader) void generatePendingCommentary();
   }, 30000);
 }
 

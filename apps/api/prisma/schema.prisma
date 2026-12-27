@@ -130,3 +130,11 @@ model ChatMessage {
 
   @@index([matchId, createdAt])
 }
+
+// Ensures only one API instance controls the demo match simulator.
+model EngineLease {
+  id        String   @id
+  owner     String
+  expiresAt DateTime
+  updatedAt DateTime @updatedAt
+}
