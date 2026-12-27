@@ -182,3 +182,11 @@ seed is required. Do not run the seed against an existing live match.
 Player statistics cover tracked deliveries only. The simulator uses fixed
 fictional squads and a fixed bowling rotation. It continues generating
 successive demo innings. AI commentary depends on provider availability.
+
+## AI-Assisted Development
+
+- ChatGPT assisted with implementation, debugging, testing, accessibility and deployment guidance.
+- Codex implemented simulator-driven player scorecards, migration, tests and documentation.
+- Gemini powers commentary, moderation and grounded match Q&A, with local fallbacks.
+- Changes were reviewed through compilation, automated tests, API checks and browser previews.
+- Production database integration and full security verification remain incomplete.
